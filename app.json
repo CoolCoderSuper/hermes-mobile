@@ -1,0 +1,59 @@
+{
+  "expo": {
+    "name": "Hermes Mobile",
+    "slug": "hermes-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.guenthertech.hermesmobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        },
+        "NSLocalNetworkUsageDescription": "Connect to the Hermes gateway on your computer."
+      }
+    },
+    "android": {
+      "package": "com.guenthertech.hermesmobile",
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "backgroundColor": "#edf0ea",
+        "foregroundImage": "./assets/android-icon-foreground.png"
+      },
+      "predictiveBackGestureEnabled": true,
+      "softwareKeyboardLayoutMode": "resize",
+      "versionCode": 8
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      ["expo-image-picker", {
+        "photosPermission": "Select photos to attach to a message.",
+        "cameraPermission": "Take a photo to attach to a message or scan a pairing code.",
+        "microphonePermission": false
+      }],
+      ["expo-notifications", { "enableRemoteNotifications": false }],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Take a photo to attach to a message or scan a pairing code.",
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-font"
+    ]
+  }
+}

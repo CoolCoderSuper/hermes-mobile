@@ -1,0 +1,33 @@
+# JavaScript and Expo
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+.metro-health-check*
+*.tsbuildinfo
+*.log
+
+# Generated native projects and build outputs
+/android/
+/ios/
+/modules/*/android/build/
+.kotlin/
+*.orig.*
+*.syso
+*.exe
+*.apk
+*.aab
+
+# Local configuration and signing material
+.env
+.env.*
+*.jks
+*.keystore
+*.key
+*.p8
+*.p12
+*.pem
+*.pfx
+*.mobileprovision
+.DS_Store

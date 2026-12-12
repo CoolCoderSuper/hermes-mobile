@@ -1,0 +1,20 @@
+// Keep generated C++ object paths below the Windows Ninja path limit.
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('com.android.application') {
+        def android = project.extensions.getByName('android')
+        android.externalNativeBuild.cmake.buildStagingDirectory(new File(System.getenv('HERMES_MOBILE_SHORT_CMAKE'), project.name))
+        android.defaultConfig.externalNativeBuild.cmake.arguments('-DCMAKE_OBJECT_PATH_MAX=230')
+        android.signingConfigs.create('hermesRelease') {
+            storeFile = new File(System.getenv('HERMES_KEYSTORE'))
+            storePassword = System.getenv('HERMES_KEY_PASSWORD')
+            keyPassword = storePassword
+            keyAlias = System.getenv('HERMES_KEY_ALIAS')
+        }
+        project.androidComponents.finalizeDsl { extension ->
+            extension.buildTypes.release.signingConfig = extension.signingConfigs.hermesRelease
+        }
+    }
+    project.pluginManager.withPlugin('com.android.library') {
+        project.extensions.getByName('android').defaultConfig.externalNativeBuild.cmake.arguments('-DCMAKE_OBJECT_PATH_MAX=240')
+    }
+}
