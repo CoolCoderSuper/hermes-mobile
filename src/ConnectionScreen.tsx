@@ -97,7 +97,7 @@ export function ConnectionScreen({ alerts, connection, hasDrafts, status, saveCo
 
   async function confirmReplacement() {
     if (!connection || (!hasDrafts && !alerts.enabled)) return true;
-    return confirmAction('Remove local data?', 'This will clear saved drafts, unread markers and notification settings for this gateway.', 'Continue');
+    return confirmAction('Remove local data?', 'This will clear saved drafts and notification settings for this gateway.', 'Continue');
   }
 
   async function connectManually() {

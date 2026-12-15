@@ -4,7 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
 import {
-  ActivityIndicator, AccessibilityInfo, Image, Platform, ScrollView, StyleSheet,
+  ActivityIndicator, AccessibilityInfo, AppState, Image, Keyboard, Platform, ScrollView, StyleSheet,
   Text, TextInput, ToastAndroid, View,
 } from 'react-native';
 import type { NativeScrollEvent } from 'react-native';
@@ -13,6 +13,10 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { MobileRoutes } from '../App';
 import type { ServerRequest } from './gateway';
 import { feedback } from './haptics';
+import { destination } from './chatDetails';
+import { DeliveryConnection } from './Delivery';
+import { NavigationSheet } from './NavigationSheet';
+import { Tasks } from './Tasks';
 import { Composer } from './Composer';
 import { Markdown } from './Markdown';
 import { MessageTime, Transcript } from './Transcript';
@@ -95,7 +99,15 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
   const colors = useColors();
   const { bottom } = useSafeAreaInsets();
   const [limit, setLimit] = useState(60);
-  const [nearBottom, setNearBottom] = useState(true);
+  const [nearBottom, setNearBottom] = useState(false);
+  const [active, setActive] = useState(AppState.currentState === 'active');
+  const [sheet, setSheet] = useState<'find' | 'tasks'>();
+  const [match, setMatch] = useState<{ index: number; query: string; hits: number[] }>();
+  const [end, setEnd] = useState<number>();
+  const positions = useRef(new Map<string | number, number>());
+  const pendingJump = useRef<string | number | undefined>(undefined);
+  const layoutHeight = useRef(0);
+  const reachedEnd = useRef(false);
   const [copied, setCopied] = useState(false);
   const transcript = useRef<ComponentRef<typeof ScrollView>>(null);
   const follow = useRef(true);
@@ -112,12 +124,27 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
 
   const visibleId = chat?.storedId || route.params.sessionId;
   const focused = useIsFocused();
-  const { setReading } = hermes;
+  const { read, setReading } = hermes;
+  useLayoutEffect(() => {
+    if (focused && active && nearBottom && !sheet && !match && end === undefined && online && chat && !hermes.threadError) {
+      setReading(chat.storedId);
+      return () => setReading();
+    }
+  }, [setReading, focused, active, nearBottom, sheet, match, end, online, chat?.storedId, hermes.threadError]);
+  const windowRows = useMemo(() => end === undefined ? messages : messages.slice(0, end), [messages, end]);
   useEffect(() => {
-    if (!focused || !nearBottom || !chat || hermes.attaching || hermes.threadError || !online) return;
-    setReading(route.params.sessionId || chat.storedId);
-    return () => setReading(null);
-  }, [focused, nearBottom, chat?.storedId, route.params.sessionId, hermes.attaching, hermes.threadError, online, setReading]);
+    const sub = AppState.addEventListener('change', state => setActive(state === 'active'));
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (!focused || !active || !nearBottom || !chat || !messages.length || sheet || match || end !== undefined ||
+        hermes.attaching || hermes.threadError || !online) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      if (reachedEnd.current) void read(chat.storedId, () => current && reachedEnd.current && AppState.currentState === 'active');
+    }, 350);
+    return () => { current = false; clearTimeout(timer); };
+  }, [focused, active, nearBottom, chat?.storedId, messages, sheet, match, end, hermes.attaching, hermes.threadError, online, read]);
   const { setVisibleThread } = hermes;
   useLayoutEffect(() => {
     if (!focused) return;
@@ -125,9 +152,44 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
     return () => setVisibleThread(null);
   }, [setVisibleThread, visibleId, focused]);
 
+  const source = chat && destination(chat.source);
   useLayoutEffect(() => {
-    navigation.setOptions({ title });
-  }, [navigation, title]);
+    navigation.setOptions({
+      title: source ? source + ' · ' + title : title,
+      headerRight: () => <View style={{ flexDirection: 'row' }}>
+        {!!messages.length && <IconButton name="search" label="Find in chat or jump to turn"
+          onPress={() => { Keyboard.dismiss(); setSheet('find'); }} />}
+        {!!chat && online && <IconButton name="layers-outline" label="Tasks and subagent chats"
+          onPress={() => { Keyboard.dismiss(); setSheet('tasks'); }} />}
+      </View>,
+    });
+  }, [navigation, title, source, !!chat, online, !!messages.length]);
+
+  const position = useCallback((key: string | number, y: number) => {
+    positions.current.set(key, y);
+    if (pendingJump.current === key) {
+      pendingJump.current = undefined;
+      transcript.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+    }
+  }, []);
+
+  function jump(index: number, query: string, hits: number[]) {
+    const row = messages[index];
+    if (!row) return;
+    setSheet(undefined);
+    follow.current = false;
+    userScrolling.current = false;
+    reachedEnd.current = false;
+    setNearBottom(false);
+    setMatch({ index, query, hits });
+    const boundary = index < messages.length - 60 ? index + 45 : undefined;
+    if (boundary !== end || limit !== 60) positions.current.clear();
+    setEnd(boundary);
+    setLimit(60);
+    pendingJump.current = row.key;
+    const y = positions.current.get(row.key);
+    if (y !== undefined) position(row.key, y);
+  }
 
   useEffect(() => () => {
     cancelAnimationFrame(frame.current);
@@ -144,16 +206,22 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
   function jumpToLatest(animated: boolean) {
     userScrolling.current = false;
     follow.current = true;
-    setNearBottom(true);
+    setMatch(undefined);
+    setEnd(undefined);
+    pendingJump.current = undefined;
+    setLimit(60);
+    keepLatest();
     transcript.current?.scrollToEnd({ animated });
   }
 
   function trackScroll({ contentSize, layoutMeasurement, contentOffset }: NativeScrollEvent) {
     viewport.current = { height: contentSize.height, offset: contentOffset.y };
+    layoutHeight.current = layoutMeasurement.height;
+    reachedEnd.current = contentSize.height - layoutMeasurement.height - contentOffset.y <= 5;
+    setNearBottom(reachedEnd.current);
     if (!userScrolling.current) return;
     const closeToEnd = contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
     follow.current = closeToEnd;
-    setNearBottom(closeToEnd);
   }
 
   const copy = useCallback(async (text: string) => {
@@ -172,13 +240,29 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
   const error = hermes.error || hermes.threadError || hermes.connectionError;
   const reconnecting = !error && !online && visible;
   const errorAction = hermes.error ? hermes.dismissError : online ? hermes.retryThread : retry;
-  return <SafeAreaView edges={['bottom', 'left', 'right']} style={[styles.root, { backgroundColor: colors.background }]}>
+  return <DeliveryConnection.Provider value={hermes.connection}><SafeAreaView edges={['bottom', 'left', 'right']} style={[styles.root, { backgroundColor: colors.background }]}>
+    {match && <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, backgroundColor: colors.grouped }}>
+      <Text numberOfLines={1} style={{ flex: 1, color: colors.text }}>{match.query || 'Turn'} · {match.hits.indexOf(match.index) + 1} of {match.hits.length}</Text>
+      {[-1, 1].map(direction => <IconButton key={direction} label={direction < 0 ? 'Previous match' : 'Next match'}
+        name={direction < 0 ? 'chevron-up' : 'chevron-down'} onPress={() => {
+          const n = match.hits.length;
+          jump(match.hits[(match.hits.indexOf(match.index) + n + direction) % n], match.query, match.hits);
+        }} />)}
+      <IconButton name="close" label="Close match controls" onPress={() => setMatch(undefined)} />
+    </View>}
     <KeyboardChatScrollView ref={transcript} style={styles.root}
       offset={bottom} keyboardLiftBehavior="whenAtEnd"
       contentContainerStyle={[styles.transcript, !visible && styles.emptyTranscript]}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-      onLayout={keepLatest}
+      onLayout={event => {
+        layoutHeight.current = event.nativeEvent.layout.height;
+        if (viewport.current.height && viewport.current.height <= layoutHeight.current) {
+          reachedEnd.current = true;
+          setNearBottom(true);
+        }
+        keepLatest();
+      }}
       onScrollBeginDrag={() => {
         userScrolling.current = true;
         follow.current = false;
@@ -193,6 +277,8 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
       onContentSizeChange={(_, height) => {
         const previous = prepend.current;
         viewport.current.height = height;
+        reachedEnd.current = layoutHeight.current > 0 && height - layoutHeight.current - viewport.current.offset <= 5;
+        setNearBottom(reachedEnd.current);
         if (previous) {
           prepend.current = null;
           transcript.current?.scrollTo({ y: Math.max(0, previous.offset + height - previous.height), animated: false });
@@ -205,14 +291,19 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
           <Text style={{ color: colors.secondary }}>Opening conversation…</Text></View>
         : !route.params.existing && <Image source={require('../assets/hermes-welcome.png')}
             resizeMode="contain" accessible={false} style={[styles.welcome, { tintColor: colors.text }]} />)}
-      {messages.length > limit && <ActionButton label="Show earlier messages" quiet onPress={() => {
+      {windowRows.length > limit && <ActionButton label="Show earlier messages" quiet onPress={() => {
         prepend.current = viewport.current;
         userScrolling.current = false;
         follow.current = false;
         setLimit(previous => previous + 60);
       }} />}
-      <Transcript messages={messages} limit={limit} copy={copy} />
-      {!!chat && !!(chat.stream || chat.running) && <View style={styles.reply}>
+      <Transcript key={end ?? 'latest'} messages={windowRows} limit={limit} copy={copy} onPosition={position}
+        selected={match && messages[match.index]?.key} highlight={match?.query} />
+      {end !== undefined && <ActionButton label="Show newer messages" quiet onPress={() => {
+        setLimit(n => n + 60);
+        setEnd(end + 60 >= messages.length ? undefined : end + 60);
+      }} />}
+      {end === undefined && !!chat && !!(chat.stream || chat.running) && <View style={styles.reply}>
         {!!chat.stream && <Markdown text={chat.stream} copy={copy} />}
         {chat.running && <View style={styles.replyLabel}>
           <ActivityIndicator color={colors.accent} size="small" />
@@ -230,7 +321,7 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
       })}
     </KeyboardChatScrollView>
     <KeyboardStickyView offset={{ opened: bottom }} style={{ backgroundColor: colors.background }}>
-      {visible && !nearBottom && <View style={[styles.jump, { backgroundColor: colors.surface, borderColor: colors.separator }]}>
+      {visible && (!nearBottom || end !== undefined || match) && <View style={[styles.jump, { backgroundColor: colors.surface, borderColor: colors.separator }]}>
         <IconButton name="arrow-down" label="Jump to latest" onPress={() => jumpToLatest(true)} />
       </View>}
       {copied && <Text style={[styles.copied, { color: colors.text, backgroundColor: colors.grouped }]}>Copied</Text>}
@@ -245,7 +336,10 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
       <Composer hermes={hermes.composer} sessionId={route.params.sessionId} existing={route.params.existing}
         onCompose={() => { jumpToLatest(false); keepLatest(); }} />
     </KeyboardStickyView>
-  </SafeAreaView>;
+    {sheet === 'find' && <NavigationSheet rows={messages} close={() => setSheet(undefined)} jump={jump} />}
+    {sheet === 'tasks' && chat && hermes.client && <Tasks key={chat.id} client={hermes.client} session={chat.id}
+      agents={chat.agents} onRoster={hermes.onRoster} copy={copy} close={() => setSheet(undefined)} />}
+  </SafeAreaView></DeliveryConnection.Provider>;
 }
 
 const styles = StyleSheet.create({

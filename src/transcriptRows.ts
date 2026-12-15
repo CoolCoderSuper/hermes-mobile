@@ -14,7 +14,7 @@ function messageText(message: Message) {
 }
 
 type Entry = { text: string; context?: string | null };
-type MessageRow = { key: number | string; role: 'user' | 'assistant'; text: string; timestamp: Message['timestamp'] };
+type MessageRow = { kind?: string | null; key: number | string; role: 'user' | 'assistant'; text: string; timestamp: Message['timestamp'] };
 export type WorkRow = { key: string; role: 'work'; entries: Entry[]; duration: number };
 
 export function messageDate(timestamp: Message['timestamp']) {
@@ -42,14 +42,22 @@ export function transcriptRows(messages: readonly Message[]) {
   }
 
   messages.forEach((message, index) => {
-    if (message.display_kind === 'hidden' || message.display_kind === 'internal') return;
+    if (message.display_metadata?.model_only || message.display_kind === 'hidden' || message.display_kind === 'internal') return;
     const key = message.row_id ?? `message-${index}`;
     const now = messageDate(message.timestamp)?.getTime();
-    if (message.role === 'tool') {
+    if (message.role === 'system' && message.row_kind === 'compaction') {
+      flush();
+      rows.push({ key, role: 'assistant', text: '**Context summary**\n\n' + messageText(message), timestamp: message.timestamp });
+      return;
+    }
+    const report = message.role === 'user' && (message.display_kind === 'process_complete' ||
+      message.display_kind === 'async_delegation_complete' || /^\s*\[ASYNC DELEGATION [^\n]+\]/.test(messageText(message)));
+    if (message.role === 'tool' || report) {
       workKey ||= `work-${key}`;
       workStart ??= now;
       lastActivity = now ?? lastActivity;
-      entries.push({ text: message.name || 'Tool', context: message.context });
+      entries.push({ text: report ? 'Background report' : message.name || 'Tool',
+        context: message.context || messageText(message).slice(0, 4000) || undefined });
       return;
     }
     if (message.role !== 'assistant' && message.role !== 'user') return;
@@ -64,7 +72,7 @@ export function transcriptRows(messages: readonly Message[]) {
     const text = messageText(message);
     if (!text) return;
     flush();
-    rows.push({ key, role: message.role, text, timestamp: message.timestamp });
+    rows.push({ key, kind: message.display_kind, role: message.role, text, timestamp: message.timestamp });
     workStart = now;
     lastActivity = now;
   });

@@ -2,10 +2,11 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import type { DraftStore } from './draftStore';
 import {
-  ActivityIndicator, AppState, Platform, Pressable, SectionList, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, AppState, Platform, Pressable, SectionList, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Connection, Session } from './gateway';
+import { plainText } from './markdownText';
 import { sessionKey } from './sessionPicker';
 import { ActionButton, Icon, IconButton, RuneIcon, useColors } from './ui';
 import type { IconName } from './ui';
@@ -63,8 +64,8 @@ function sessionSource(session: Session): [string, IconName] {
   return sourceIcons.get(key) ?? [key.replace(/[_-]+/g, ' ').replace(/^./, letter => letter.toUpperCase()), 'chatbubble-outline'];
 }
 
-function SessionRow({ session, drafts, unread, onPress, disabled }: {
-  session: Session; drafts: DraftStore; unread: boolean; onPress: () => void; disabled: boolean;
+function SessionRow({ session, drafts, unread, onPress, onOptions, disabled }: {
+  session: Session; drafts: DraftStore; unread: boolean; onPress: () => void; onOptions?: () => void; disabled: boolean;
 }) {
   const colors = useColors();
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.read(session.session_id));
@@ -74,7 +75,8 @@ function SessionRow({ session, drafts, unread, onPress, disabled }: {
   const [source, sourceIcon] = sessionSource(session);
   const accessibilityLabel = [title, source, unread ? 'unread' : '', unsent ? 'draft' : '', session.running ? 'running' : '', session.pinned ? 'pinned' : ''].filter(Boolean).join(', ');
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel}
-    disabled={disabled} onPress={onPress} android_ripple={{ color: colors.pressed }}
+    disabled={disabled} onPress={onPress} onLongPress={onOptions}
+    accessibilityHint={onOptions ? 'Hold for pin and read options' : undefined} android_ripple={{ color: colors.pressed }}
     style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.pressed }]}>
     <View style={[styles.rowIcon, { backgroundColor: session.running ? colors.tint : colors.surface }]}>
       <Icon name={sourceIcon} size={18} color={source === 'Discord' ? colors.discord : colors.secondary} />
@@ -83,7 +85,7 @@ function SessionRow({ session, drafts, unread, onPress, disabled }: {
     <View style={styles.rowContent}>
       <Text numberOfLines={1} style={[styles.rowTitle, { color: colors.text }, unread && styles.unreadTitle]}>{title}</Text>
       {!!(unsent || preview) && <Text numberOfLines={1} style={[styles.preview, { color: colors.secondary }]}>
-        {!!unsent && <Text style={{ color: colors.accent, fontWeight: '600' }}>Draft · </Text>}{unsent || preview}
+        {!!unsent && <Text style={{ color: colors.accent, fontWeight: '600' }}>Draft · </Text>}{unsent || plainText(preview || '')}
       </Text>}
     </View>
     <Text style={[styles.rowMeta, { color: session.running ? colors.good : colors.secondary }]}>
@@ -96,6 +98,7 @@ function SessionRow({ session, drafts, unread, onPress, disabled }: {
 
 export function ConversationsScreen({ hermes, connection, storageReady, storageError, openSettings, openChat, retry }: Props) {
   const colors = useColors();
+  const [filter, setFilter] = useState<'All' | 'Unread' | 'Running'>('All');
   const [search, setSearch] = useState('');
   const query = useRef('');
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -144,12 +147,17 @@ export function ConversationsScreen({ hermes, connection, storageReady, storageE
     </View>
   </SafeAreaView>;
 
-  const active = hermes.sessions.filter(session => session.running);
-  const recent = hermes.sessions.filter(session => !session.running);
-  const sections = [
-    ...(active.length ? [{ title: 'Active', data: active }] : []),
-    ...(recent.length ? [{ title: search.trim() ? 'Results' : '', data: recent }] : []),
-  ];
+  const unread = hermes.sessions.filter(session => session.unread);
+  const running = hermes.sessions.filter(session => session.running);
+  const data = filter === 'Running' ? running : filter === 'Unread' ? unread : hermes.sessions;
+  const sections = [{ title: '', data }];
+  function options(item: Session) {
+    Alert.alert(item.title || 'Conversation', undefined, [
+      { text: item.unread ? 'Mark read' : 'Mark unread', onPress: () => hermes.sidebar.flag(item, 'unread') },
+      { text: item.pinned ? 'Unpin' : 'Pin', onPress: () => hermes.sidebar.flag(item, 'pinned') },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
 
   return <SafeAreaView edges={['bottom', 'left', 'right']} style={[styles.root, { backgroundColor: colors.grouped }]}>
     {showList ? <>
@@ -162,6 +170,20 @@ export function ConversationsScreen({ hermes, connection, storageReady, storageE
             value={search} onChangeText={changeSearch} />
           {!!search && <IconButton name="close-circle" label="Clear search" onPress={() => changeSearch('')} />}
         </View>
+        <View style={{ flexDirection: 'row', gap: 6, paddingVertical: 6 }}>
+          {(['All', 'Unread', 'Running'] as const).map(label => {
+            const selected = filter === label;
+            const count = label === 'Running' ? running.length : label === 'Unread' ? unread.length : 0;
+            return <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected }}
+              onPress={() => setFilter(label)} style={{ paddingHorizontal: 14, minHeight: 42, justifyContent: 'center',
+                borderRadius: 16, backgroundColor: selected ? colors.tint : undefined }}>
+              <Text style={{ color: selected ? colors.accent : colors.secondary, fontWeight: '600' }}>
+                {label}{count ? '  ' + count : ''}
+              </Text>
+            </Pressable>;
+          })}
+        </View>
+        {!!hermes.sidebar.warning && <Text style={{ color: colors.warning }}>{hermes.sidebar.warning}</Text>}
       </View>
       <SectionList sections={sections} keyExtractor={sessionKey}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
@@ -171,11 +193,11 @@ export function ConversationsScreen({ hermes, connection, storageReady, storageE
         renderSectionHeader={({ section }) => section.title ? <Text accessibilityRole="header"
           style={[styles.section, { color: colors.secondary }]}>{section.title}</Text> : null}
         renderItem={({ item }) => <SessionRow session={item} drafts={hermes.drafts}
-          unread={!!hermes.markers.get(item.session_id)?.unread} onPress={() => openChat(item)} disabled={hermes.busy} />}
+          unread={!!item.unread} onOptions={hermes.sidebar.canEdit(item) ? () => options(item) : undefined} onPress={() => openChat(item)} disabled={hermes.busy} />}
         ItemSeparatorComponent={() => <View style={[styles.separator, { backgroundColor: colors.separator }]} />}
         ListEmptyComponent={hermes.listBusy || hermes.listError ? undefined : <View style={styles.emptyList}>
-          <Text style={[styles.title, { color: colors.text }]}>{search.trim() ? 'No results' : 'No conversations yet'}</Text>
-          {!search.trim() && <ActionButton label="New conversation" icon="create-outline" onPress={() => openChat(null)} />}
+          <Text style={[styles.title, { color: colors.text }]}>{search.trim() ? 'No results' : filter === 'All' ? 'No conversations yet' : 'No ' + filter.toLowerCase() + ' conversations'}</Text>
+          {filter === 'All' && !search.trim() && <ActionButton label="New conversation" icon="create-outline" onPress={() => openChat(null)} />}
         </View>}
         ListFooterComponent={online && hermes.cursor ? <View style={styles.footer}>
           <ActionButton label="Load older conversations" quiet disabled={hermes.listBusy}

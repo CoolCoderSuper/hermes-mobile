@@ -15,6 +15,8 @@ Start a chat in [Hermes Rune](https://github.com/CoolCoderSuper/hermes-rune) on 
 
 You can send a screenshot, switch models mid-conversation, and [get notified when Hermes needs your approval](docs/gateway.md#phone-storage-and-alerts). Gateway setup stays on the PC.
 
+[Read status, pins, search, steering, and tasks](docs/gateway.md#phone-storage-and-alerts) are available on Android. Update the companion and the APK together to share read status with Rune.
+
 ## Pair your phone
 
 You need a Windows x64 PC with the [Hermes gateway running](docs/gateway.md#set-up-the-windows-pc). Keep the PC awake. Rune is optional.

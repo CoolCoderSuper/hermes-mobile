@@ -21,6 +21,7 @@ function setup() {
     async call(method, params) {
       if (method === 'session.detach') return detached.push(params.subscription_id);
       if (method === 'session.transcript') return { rows: [] };
+      if (method === 'subagent.list') return { subagents: [] };
       const { promise, resolve, reject } = Promise.withResolvers();
       reads.push({ method, params, resolve, reject });
       return promise;

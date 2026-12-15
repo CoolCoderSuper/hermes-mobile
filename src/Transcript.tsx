@@ -8,19 +8,25 @@ import { Icon, IconButton, SelectableText, useColors } from './ui';
 type Props = {
   messages: ReturnType<typeof transcriptRows>;
   limit: number;
+  onPosition?: (key: string | number, y: number) => void;
+  selected?: string | number;
+  highlight?: string;
   copy: (text: string) => void;
 };
 
 // Keep editing the composer and streaming a reply from re-rendering the entire history.
-export const Transcript = memo(function Transcript({ messages, limit, copy }: Props) {
+export const Transcript = memo(function Transcript({ messages, limit, copy, selected, highlight, onPosition }: Props) {
   const colors = useColors();
   return messages.slice(-limit).map(message => {
     if (message.role === 'work') return <WorkActivity key={message.key} entries={message.entries} duration={message.duration} />;
     const isUser = message.role === 'user';
-    return <View key={message.key} style={isUser ? styles.userMessage : styles.reply}>
-      {isUser ? <View style={[styles.userBubble, { backgroundColor: colors.tint }]}><SelectableText
-        style={[styles.body, { color: colors.text }]}>{message.text}</SelectableText></View>
-      : <Markdown text={message.text} copy={copy} />}
+    const active = selected === message.key;
+    return <View key={message.key} onLayout={event => onPosition?.(message.key, event.nativeEvent.layout.y)}
+      style={[isUser ? styles.userMessage : styles.reply, active && { borderLeftWidth: 3, borderColor: colors.accent, paddingLeft: 6 }]}>
+      {message.kind === 'steer' && <Text style={{ color: colors.secondary }}>Steering</Text>}
+      <View style={isUser ? [styles.userBubble, { backgroundColor: colors.tint }] : undefined}>
+        <Markdown text={message.text} copy={copy} highlight={active ? highlight : undefined} />
+      </View>
       <View style={[styles.metadata, isUser && styles.userMetadata]}>
         <MessageTime timestamp={message.timestamp} />
         <IconButton name="copy-outline" size={16} label={isUser ? 'Copy message' : 'Copy reply'} onPress={() => void copy(message.text)} />

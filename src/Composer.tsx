@@ -3,8 +3,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { requireOptionalNativeModule } from 'expo';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { MobileRoutes } from '../App';
+import { destination, target } from './chatDetails';
 import { sizeLabel } from './attachments';
 import { useDraft } from './drafts';
 import type { ModelChoice } from './gateway';
@@ -76,9 +77,22 @@ export function Composer({ hermes, sessionId, existing, onCompose }: Props) {
   async function send() {
     const text = draft.trim();
     if ((!text && !attachments.length) || loadingAttachment.current) return;
+    const reviewed = target(chat);
+    const platform = chat && destination(chat.source);
+    if (platform) {
+      const confirmed = await new Promise<boolean>(resolve => {
+        const preview = [chat.title, text.slice(0, 250), attachments.length ? 'Attachments: ' + attachments.length : ''].filter(Boolean);
+        Alert.alert(platform === 'Unknown destination' ? 'Send to an unknown destination?' : 'Send to ' + platform + '?',
+          preview.join('\n\n'), [
+            { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+            { text: chat.running ? 'Steer' : 'Send', onPress: () => resolve(true) },
+          ], { cancelable: true, onDismiss: () => resolve(false) });
+      });
+      if (!confirmed || !navigation.isFocused()) return;
+    }
     onCompose();
     setExpanded(false);
-    const storedId = await hermes.send({ text, attachments, model: draftModel, effort: draftEffort, speed: draftSpeed });
+    const storedId = await hermes.send({ reviewed, text, attachments, model: draftModel, effort: draftEffort, speed: draftSpeed });
     if (storedId) {
       sent(storedId);
       setAttachmentError('');
@@ -111,6 +125,18 @@ export function Composer({ hermes, sessionId, existing, onCompose }: Props) {
           </Text>
           <Icon name="chevron-down" size={13} color={modelDisabled ? colors.secondary : colors.accent} />
         </Pressable>
+        {chat?.usage && <Pressable accessibilityRole="button" accessibilityLabel="Context usage"
+          style={{ minHeight: 44, marginLeft: 'auto', justifyContent: 'center', paddingHorizontal: 6 }}
+          onPress={() => {
+            const usage = chat.usage!;
+            Alert.alert(usage.estimated ? 'Estimated context usage' : 'Context usage',
+              usage.used.toLocaleString() + ' of ' + usage.limit.toLocaleString() + ' tokens used.\n' +
+              (usage.limit - usage.used).toLocaleString() + ' remaining.');
+          }}>
+          <Text style={{ color: chat.usage.used / chat.usage.limit >= 0.8 ? colors.warning : colors.secondary }}>
+            {chat.usage.estimated ? '~' : ''}{Math.round(100 * chat.usage.used / chat.usage.limit)}%
+          </Text>
+        </Pressable>}
       </View>
       {expanded && <View style={styles.attachmentOptions}>
         <AttachmentAction name="images-outline" label="Photos" onPress={() => { setExpanded(false); choosePhoto(false); }} />
@@ -146,6 +172,11 @@ export function Composer({ hermes, sessionId, existing, onCompose }: Props) {
               else if (content.type === 'unsupported') setAttachmentError('Copy an image before pasting it here.');
             }}>{messageInput}</PasteWrapper>
           : messageInput}
+        {chat?.running && !!draft.trim() && !attachments.length &&
+          <Pressable disabled={modelDisabled || picking || !Number.isSafeInteger(chat.generation)} accessibilityRole="button"
+            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 }} onPress={() => void send()}>
+            <Text style={{ fontWeight: '600', color: colors.accent }}>Steer</Text>
+          </Pressable>}
         {chat?.running
           ? <IconButton label="Stop response" name="stop" filled disabled={!online || hermes.busy} onPress={() => { feedback(); void hermes.stop(); }} />
           : <IconButton label="Send message" name="arrow-up" filled

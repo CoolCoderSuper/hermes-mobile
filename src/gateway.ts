@@ -11,6 +11,7 @@ export type Session = {
   last_active_at?: number | null;
   running?: boolean;
   pinned?: boolean;
+  unread?: boolean;
   source?: string | null;
   created_source?: string | null;
   message_count?: number;
@@ -54,9 +55,13 @@ export type Message = {
   role: string;
   text?: string | null;
   content?: unknown;
+  display_metadata?: { model_only?: boolean };
+  row_kind?: string;
   display_kind?: string | null;
   display_content?: string | null;
   display_commentary?: string[] | null;
+  tool_name?: string | null;
+  tool_call_id?: string | null;
   name?: string | null;
   context?: string | null;
   row_id?: number;
@@ -64,12 +69,18 @@ export type Message = {
 };
 export type ServerRequest = { id: string; method: string; params: Record<string, unknown> };
 export type Snapshot = {
+  source?: string;
+  created_source?: string;
+  usage?: unknown;
   session_id: string;
   stored_session_id?: string;
   subscription_id: string;
   messages: Message[];
   display_messages?: Message[] | null;
   info: {
+    source?: string;
+    created_source?: string;
+    usage?: unknown;
     title?: string | null;
     model?: string | null;
     provider?: string | null;
@@ -95,7 +106,7 @@ export type GatewayEvent = {
   payload?: Record<string, unknown>;
 };
 
-export const CLIENT = { name: 'hermes-mobile', version: '1.0.0', kind: 'mobile' };
+export const CLIENT = { name: 'hermes-mobile', version: '1.0.1', kind: 'mobile' };
 const PROTOCOL = 'hermes-gateway-v1';
 const TIMEOUT = 15_000;
 

@@ -1,3 +1,4 @@
+import { contextUsage, target } from './chatDetails';
 import { randomUUID } from 'expo-crypto';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useAlerts } from './alerts';
@@ -11,9 +12,10 @@ import { SessionList } from './sessionList';
 import { SessionWork, unconfirmedSend } from './sessionWork';
 import { ThreadController } from './threadController';
 import { useGateway } from './useGateway';
-import { useReadState } from './useReadState';
+import { useSidebar } from './useSidebar';
 
 type OutgoingMessage = {
+  reviewed: string;
   text: string;
   attachments: Attachment[];
   model?: ModelChoice;
@@ -30,9 +32,9 @@ export function useHermes(connection: Connection | null, attempt: number, scope:
   const list = useMemo(() => new SessionList(), [connection]);
   const thread = useMemo(() => new ThreadController(activity, list), [activity, list]);
   const work = useMemo(() => new SessionWork(), [connection]);
-  const { stored, sessions, cursor, listBusy, listError } = useSyncExternalStore(list.subscribe, list.snapshot);
+  const { stored, query, sessions, cursor, listBusy, listError } = useSyncExternalStore(list.subscribe, list.snapshot);
   const view = useSyncExternalStore(thread.subscribe, thread.snapshot);
-  const { markers, setReading } = useReadState(scope, stored);
+
 
   useEffect(() => {
     setProfileEffort(undefined);
@@ -57,8 +59,25 @@ export function useHermes(connection: Connection | null, attempt: number, scope:
   }), [thread, list, work, activity, scope]);
   const { gateway, status, connectionError } = useGateway(connection, attempt, handlers);
 
+  const sidebar = useSidebar(connection, status === 'online', gateway, thread, sessions, stored, query);
+
+  useEffect(() => {
+    const chat = view.chat;
+    const client = gateway.current;
+    if (!chat || chat.usage || !client || view.attaching) return;
+    let active = true;
+    void client.call('session.context_breakdown', { session_id: chat.id }).then(result => {
+      const current = thread.chat;
+      const usage = contextUsage(result);
+      if (active && usage && client === gateway.current && current?.id === chat.id && !current.usage) {
+        thread.publish({ ...current, usage });
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [gateway, thread, view.chat?.id, view.chat?.messages, view.attaching, status]);
+
   function choose(session: Session | null) {
-    if (!work.busy) thread.choose(session, alerts.enabled);
+    if (!work.busy) thread.choose(session, true);
   }
 
   async function loadModels() {
@@ -113,15 +132,37 @@ export function useHermes(connection: Connection | null, attempt: number, scope:
     if (thread.chat?.modelConfirmation) thread.publish({ ...thread.chat, modelConfirmation: undefined });
   }
 
-  async function send({ text, attachments, model, effort, speed }: OutgoingMessage) {
+  async function send({ reviewed, text, attachments, model, effort, speed }: OutgoingMessage) {
     const client = gateway.current;
-    if (!client || thread.chat?.running || thread.attaching) return false;
+    if (!client || thread.attaching) return false;
+    if (target(thread.chat) !== reviewed) {
+      thread.setError('The destination or running task changed. Review your message again.');
+      return false;
+    }
     if (thread.selectedId && !thread.chat) return false;
     const operation = work.begin();
     if (!operation) return false;
     setBusy(true);
     thread.setError('');
     try {
+      const active = thread.chat;
+      if (active?.running) {
+        if (attachments.length || !text || !Number.isSafeInteger(active.generation)) return false;
+        const result = await client.call<{status: string; delivered?: boolean}>('session.steer', {
+          session_id: active.id, text, execution_generation: active.generation,
+        });
+        if (result.status !== 'queued') {
+          if (work.owns(operation)) thread.retryThread();
+          throw new Error(result.delivered === false ? 'The turn ended before Hermes received your steer.' :
+            'The steer could not be confirmed. Check the conversation before trying again.');
+        }
+        if (!work.owns(operation)) return false;
+        const latest = thread.chat;
+        if (latest?.id === active.id && latest.running && latest.generation === active.generation) {
+          thread.publish({ ...latest, messages: [...latest.messages, { role: 'user', display_kind: 'steer', text, timestamp: Date.now() / 1000 }] });
+        }
+        return active.storedId;
+      }
       if (attachments.length) {
         // Explicit attachments keep a partial upload out of a later text-only send.
         await client.call('runtime.describe', {});
@@ -135,14 +176,15 @@ export function useHermes(connection: Connection | null, attempt: number, scope:
           ...(speed && { service_tier: speed === 'fast' ? 'priority' : speed }),
         });
         if (!work.owns(operation)) return false;
-        thread.acceptSnapshot(snapshot);
+        thread.acceptSnapshot({ ...snapshot, source: snapshot.source || 'gui' });
       }
       const sessionId = thread.chat?.id;
       if (!sessionId) return false;
-      const stillSending = () => work.owns(operation) && thread.chat?.id === sessionId;
+      const stillSending = () => work.owns(operation) && thread.chat?.id === sessionId &&
+        (!reviewed || reviewed === target(thread.chat));
       const prompt = await stageAttachments(client, sessionId, text, attachments, readAttachment, stillSending);
       const current = thread.chat;
-      if (!prompt || !current || !stillSending()) return false;
+      if (!prompt || !current || !stillSending()) throw new Error('Conversation changed. Check your draft before sending.');
       if (current.running) throw new Error('Wait for the current response to finish, then send again.');
       const shownText = [text, ...attachments.map(item => item.name || '[Image attachment]')].filter(Boolean).join('\n');
       thread.publish({ ...current, running: true, stream: '', activity: '', replyStartedAt: undefined,
@@ -197,11 +239,11 @@ export function useHermes(connection: Connection | null, attempt: number, scope:
   return {
     drafts, alerts, status, busy, choose,
     conversations: {
-      drafts, status, busy, connectionError, sessions, cursor, listBusy, listError, markers, refresh: list.refresh,
+      drafts, status, busy, connectionError, sessions: sidebar.rows, cursor, listBusy, listError, sidebar, refresh: list.refresh,
     },
     conversation: {
-      ...view, status, connectionError, setReading, setVisibleThread, respond,
-      retryThread: () => thread.retryThread(), dismissError: () => thread.setError(''),
+      ...view, status, connectionError, client: gateway.current, connection, read: sidebar.read, setReading: sidebar.setReading, setVisibleThread, respond,
+      onRoster: thread.onRoster, retryThread: () => thread.retryThread(), dismissError: () => thread.setError(''),
       composer: {
         chat: view.chat, attaching: view.attaching, status, drafts, busy, send, stop, loadModels,
         switchModel, setEffort, setSpeed, dismissModelConfirmation, profileEffort, profileSpeed,

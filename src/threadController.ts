@@ -1,4 +1,5 @@
 import type { Activity } from './activity';
+import { mergeAgents, type Agent } from './chatDetails.ts';
 import { applyChatEvent, restoreChat, type Chat } from './chatState.ts';
 import { errorText, RpcError, type Gateway, type GatewayEvent, type Message, type ServerRequest, type Session, type Snapshot } from './gateway.ts';
 import { eventAction, replayText, snapshotThread, type ReplayFrame } from './sessionEvents.ts';
@@ -16,6 +17,7 @@ type ThreadState = {
 // One controller per gateway. A reconnect keeps the selection and previews,
 // but cancels outstanding reads before the next socket starts delivering events.
 export class ThreadController {
+  onBackgroundComplete?: (id: string) => void;
   private client?: Gateway;
   private selected: Session | null = null;
   private reading: { frames: (GatewayEvent | ServerRequest)[] } | null = null;
@@ -46,6 +48,11 @@ export class ThreadController {
   get attaching() { return this.state.attaching; }
 
   publish(chat: Chat) { this.update({ chat }); }
+  onRoster = (client: Gateway, session: string, rows: Agent[]) => {
+    const chat = this.chat;
+    if (this.client !== client || chat?.id !== session) return;
+    this.publish({ ...chat, agents: mergeAgents(chat.agents, rows, true) });
+  };
   setError(error: string) { this.update({ error }); }
 
   connect(client: Gateway) {
@@ -85,7 +92,7 @@ export class ThreadController {
     }
     this.remember(next.storedId, next);
     if (fallback && fallback.session_id !== next.storedId) this.remember(fallback.session_id, next);
-    this.selected = { session_id: next.storedId, title: next.title };
+    this.selected = { session_id: next.storedId, title: next.title, source: next.source };
     this.update({ chat: next, preview: null });
     return lastSeen;
   }
@@ -137,6 +144,16 @@ export class ThreadController {
         if ('method' in frame) this.onRequest(frame);
         else this.onEvent(frame);
       }
+      // A child may have started before this phone attached. Don't overwrite newer events.
+      const attached = this.chat;
+      if (attached?.running && !this.reading) {
+        void client.call<{ subagents: Agent[] }>('subagent.list', { session_id: attached.id })
+          .then(result => {
+            if (Array.isArray(result.subagents) && this.chat?.agents === attached.agents && this.chat.running) {
+              this.onRoster(client, attached.id, result.subagents);
+            }
+          }).catch(() => {});
+      }
     } catch (cause) {
       if (this.reading !== operation) return;
       this.reading = null;
@@ -164,6 +181,7 @@ export class ThreadController {
       }
       if (event.type === 'message.complete') {
         this.complete(watched.storedId, event);
+        this.onBackgroundComplete?.(watched.storedId);
         if (this.client) this.detach(this.client, watched.id, watched.subscriptionId);
       }
       return;
@@ -183,11 +201,12 @@ export class ThreadController {
     this.publish(next);
     if (error) this.setError(error);
     if (next.title !== current.title) {
-      this.selected = { session_id: next.storedId, title: next.title };
+      this.selected = { session_id: next.storedId, title: next.title, source: next.source };
       this.list.changed();
     }
     if (event.type === 'message.complete') {
       this.complete(current.storedId, event);
+      this.onBackgroundComplete?.(current.storedId);
       this.retryThread();
     } else if (event.type === 'transcript.changed' && !next.running) {
       this.retryThread();
@@ -219,7 +238,7 @@ export class ThreadController {
         });
         if (this.client !== client || thread.storedId === this.selected?.session_id) continue;
         if (!this.activity.find(thread.storedId) || (!snapshot.running && !snapshot.open_requests?.length)) {
-          this.activity.finish(thread.storedId, 'complete');
+          if (this.activity.finish(thread.storedId, 'complete')) this.onBackgroundComplete?.(thread.storedId);
           this.detach(client, snapshot.session_id, snapshot.subscription_id);
         } else {
           this.activity.watch(snapshotThread(snapshot, thread.storedId));

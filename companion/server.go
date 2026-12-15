@@ -16,7 +16,7 @@ const (
 	ticketPrefix = "hermes-gateway-ticket."
 )
 
-// Only these three requests cross the tunnel. No HTTP headers or paths from
+// Only explicitly supported requests cross the tunnel. No HTTP headers from
 // the phone are forwarded to the local Webapp.
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -28,7 +28,8 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.socket(w, r)
 		return
 	}
-	if r.Method != "POST" || (r.RequestURI != "/pair" && r.RequestURI != ticketPath) {
+	read := r.Method == "GET" && (r.URL.Path == "/mobile/sidebar" || r.URL.Path == "/mobile/delivery")
+	if !read && (r.Method != "POST" || (r.RequestURI != "/pair" && r.RequestURI != ticketPath)) {
 		http.NotFound(w, r)
 		return
 	}
@@ -63,6 +64,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	owner := a.phones.authenticate(auth, g.token)
 	if owner == "" {
 		w.WriteHeader(401)
+		return
+	}
+	if read {
+		a.readMobile(w, r, g, owner)
 		return
 	}
 	ticket, err := g.ticket(r.Context())

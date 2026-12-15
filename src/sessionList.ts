@@ -3,6 +3,7 @@ import { conversationRows, mergeSessionPage, readSessionPage } from './sessionPi
 
 type Refresh = { after?: string; search?: string; quiet?: boolean };
 type ListState = {
+  query: string;
   stored: Session[];
   sessions: Session[];
   cursor: string | null;
@@ -19,7 +20,7 @@ export class SessionList {
   private pending?: { dirty: boolean };
   private liveRequest?: object;
   private listeners = new Set<() => void>();
-  private state: ListState = { stored: [], sessions: [], cursor: null, listBusy: false, listError: '' };
+  private state: ListState = { query: '', stored: [], sessions: [], cursor: null, listBusy: false, listError: '' };
 
   snapshot = () => this.state;
   subscribe = (listener: () => void) => {
@@ -67,7 +68,7 @@ export class SessionList {
     if (after && query !== this.query) return;
     if (query !== this.query) {
       this.query = query;
-      this.update({ stored: [], sessions: [], cursor: null });
+      this.update({ query, stored: [], sessions: [], cursor: null });
     }
     if (!this.client || ((after || quiet) && this.pending)) return;
     const request = { dirty: false };

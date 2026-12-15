@@ -33,7 +33,7 @@ On the phone, open **Gateway settings** and tap **Scan QR code**. Scan the code 
 
 If you cannot use the camera, click **Copy code** on the PC. Transfer it privately to the phone and tap **Connection options**, then **Paste pairing code**. Clear any copies from clipboard history.
 
-Scanning a new code for the same companion address keeps your drafts, unread markers, and alert settings. For a manual connection, both the address and token must match.
+Scanning a new code for the same companion address keeps your drafts and alert settings. For a manual connection, both the address and token must match.
 
 **Forget gateway** clears the saved connection and its local data on that phone. Switching gateways or changing a manual token also starts fresh. The phone asks before discarding unsent drafts.
 
@@ -45,7 +45,17 @@ Tap **+** beside the message field to pick photos, take a picture, attach files,
 
 Unsent text and attachments stay in the app's private storage. Each conversation has its own draft. Open **New conversation** to return to an unsent first message. If a send loses its connection before confirmation, check the conversation before you try again. Hermes may have received it.
 
-A bold title and a dot mean a conversation has a new reply. Open the thread and scroll to the latest message to clear the dot. The phone tracks these separately from Hermes Rune.
+A bold title and a dot show the shared Hermes unread status. Open the chat and scroll to the latest reply to clear it. Hold a conversation to mark it read or unread, pin it, or unpin it. Use **Unread** and **Running** to filter the list.
+
+Update the Windows companion together with the phone app. If the companion or Webapp cannot supply shared status, the phone shows a warning. It ignores old phone-only dots. Your drafts and settings stay on the phone.
+
+### Working in a chat
+
+- Tap the search icon to jump to a prompt or search loaded messages. Use the arrows to move between matching messages.
+- Tap the layers icon to read subagent chats or inspect running processes. Stopping a process requires confirmation.
+- While Hermes is working, type a correction and tap **Steer**. Attachments need a regular message. Tap the percentage beside the model to see context usage when Hermes reports it.
+- Check the destination before confirming an external send. Cancel keeps your draft.
+- Tap **View** to load a linked image from its host. Tap **Save** on a delivered document to choose an Android folder. Downloads depend on the Webapp's file permissions and have a 16 MB limit.
 
 In **Gateway settings**, turn on **Notifications** and allow the Android permission prompt. While a conversation you opened is running, the Android app keeps a connection to Hermes. A quiet notification shows when the app is listening. Tap a reply or approval alert to return to its conversation. The alert hides the message and command text.
 
@@ -61,6 +71,6 @@ For a direct connection, use a Webapp listening on your computer's private VPN a
 
 The companion uses the hosted relay at `https://opentunnel.xyz` by default. To use a self-hosted relay, set `HERMES_MOBILE_RELAY` to its HTTPS origin and restart the companion.
 
-The relay forwards traffic to the companion. The companion accepts the one-time pairing exchange, a request for a socket ticket, and the authenticated gateway WebSocket. A paired phone has full gateway access. The deployment token stays on the PC when you pair by QR.
+The relay forwards traffic to the companion. The companion accepts the one-time pairing exchange, socket tickets, and the authenticated gateway WebSocket. It also handles authenticated requests for conversation list metadata and managed file downloads. A paired phone has full gateway access. The deployment token stays on the PC when you pair by QR.
 
 The phone saves its credential in Expo SecureStore. The companion saves device IDs, pairing dates, platform labels, and credential verifiers in `%LOCALAPPDATA%\Hermes Mobile\devices.json`. OpenTunnel keeps the tunnel identity in its own user profile.

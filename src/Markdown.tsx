@@ -1,103 +1,116 @@
-import { marked } from 'marked';
 import type { Token, Tokens } from 'marked';
-import { Fragment, useMemo } from 'react';
-import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { ActionButton, Icon, SelectableText, useColors } from './ui';
+import { Fragment, memo, useMemo } from 'react';
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Delivery } from './Delivery';
+import { parseBlocks } from './markdownText';
+import { Icon, useColors } from './ui';
 
+type Props = { text: string; copy: (text: string) => void; highlight?: string };
 type Colors = ReturnType<typeof useColors>;
+type Options = Pick<Props, 'copy' | 'highlight'> & { colors: Colors };
 
-const webLink = (url: string) => /^https?:\/\//i.test(url);
-const openLink = (url: string) => { void Linking.openURL(url).catch(() => {}); };
+function highlightText(value: string, o: Options) {
+  const q = o.highlight;
+  if (!q) return value;
+  const terms = value.split(new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'));
+  return terms.map((s, i) => i % 2 ? <Text key={i} style={{ color: o.colors.onAccent, backgroundColor: o.colors.accent }}>{s}</Text> : s);
+}
 
-function inline(tokens: Token[], colors: Colors) {
-  return tokens.map((token, index) => {
-    const item = token as Tokens.Generic;
-    const contents = item.tokens ? inline(item.tokens, colors) : item.text;
-    switch (item.type) {
-      case 'strong': return <Text key={index} style={styles.strong}>{contents}</Text>;
-      case 'em': return <Text key={index} style={styles.em}>{contents}</Text>;
-      case 'del': return <Text key={index} style={styles.strike}>{contents}</Text>;
-      case 'codespan': return <Text key={index} style={[styles.codeInline, { backgroundColor: colors.code }]}>{item.text}</Text>;
+function inline(tokens: Token[], o: Options): React.ReactNode {
+  return tokens.map((token, i) => {
+    const t = token as Tokens.Generic;
+    const contents = t.tokens ? inline(t.tokens, o) : highlightText(t.text ?? t.raw, o);
+    switch (t.type) {
+      case 'strong': return <Text key={i} style={styles.strong}>{contents}</Text>;
+      case 'em': return <Text key={i} style={{ fontStyle: 'italic' }}>{contents}</Text>;
+      case 'del': return <Text key={i} style={{ textDecorationLine: 'line-through' }}>{contents}</Text>;
+      case 'codespan': return <Text key={i} style={[styles.code, { backgroundColor: o.colors.code }]}>{contents}</Text>;
       case 'br': return '\n';
-      case 'link': return <Text key={index} style={[styles.link, { color: colors.accent }]}
-        onPress={Platform.OS !== 'ios' && webLink(item.href) ? () => openLink(item.href) : undefined}>{contents}</Text>;
-      case 'image': return <Text key={index}>[{item.text || 'Image'}]</Text>;
-      default: return <Fragment key={index}>{contents ?? item.raw}</Fragment>;
+      case 'checkbox': return null;
+      case 'link':
+        if (!/^(https?:\/\/|mailto:)/i.test(t.href)) return <Fragment key={i}>{contents}</Fragment>;
+        return <Text key={i} accessibilityRole="link" style={{ textDecorationLine: 'underline', color: o.colors.accent }}
+          onPress={() => void Linking.openURL(t.href).catch(() => Alert.alert('Could not open link'))}>{contents}</Text>;
+      default: return <Fragment key={i}>{contents}</Fragment>;
     }
   });
 }
 
-function blocks(tokens: Token[], colors: Colors) {
-  return tokens.filter(token => token.type !== 'space').map((token, index) => <Fragment key={index}>
-    {index > 0 && '\n\n'}
-    {block(token, colors)}
-  </Fragment>);
+function Table({ token, o }: { token: Tokens.Table; o: Options }) {
+  const c = o.colors;
+  return <ScrollView horizontal nestedScrollEnabled style={{ borderWidth: 1, borderColor: c.separator, borderRadius: 9 }}>
+    <View>{[token.header, ...token.rows].map((cells, row) =>
+      <View key={row} style={{ flexDirection: 'row', backgroundColor: row ? c.background : c.grouped }}>
+        {cells.map((cell, col) => <Text key={col} selectable style={{ color: c.text, fontWeight: row ? '400' : '700',
+          width: 142, textAlign: cell.align || 'left', padding: 10, lineHeight: 21,
+          borderColor: c.separator, borderLeftWidth: col ? StyleSheet.hairlineWidth : 0,
+          borderTopWidth: row ? StyleSheet.hairlineWidth : 0 }}>{inline(cell.tokens, o)}</Text>)}
+      </View>)}</View>
+  </ScrollView>;
 }
 
-function block(token: Token, colors: Colors) {
+function block(token: Token, o: Options): React.ReactNode {
+  const c = o.colors;
+  const t = token as Tokens.Generic;
+  const body = [styles.base, { color: c.text }];
   switch (token.type) {
-    case 'hr': return <Text style={{ color: colors.separator }}>────────</Text>;
-    case 'code': return <Text style={[styles.codeText, { backgroundColor: colors.code }]}>{(token as Tokens.Code).text}</Text>;
-    case 'heading': return <Text style={styles.heading}>{inline((token as Tokens.Heading).tokens, colors)}</Text>;
-    case 'blockquote': return <Text style={[styles.quote, { color: colors.secondary }]}>{blocks((token as Tokens.Blockquote).tokens, colors)}</Text>;
+    case 'delivery': return <Delivery path={t.text} />;
+    case 'hr': return <View style={{ height: 1, backgroundColor: c.separator }} />;
+    case 'code': return <View style={{ backgroundColor: c.code, borderRadius: 10, paddingHorizontal: 12, paddingBottom: 12 }}>
+      <View style={styles.line}>
+        <Text numberOfLines={1} style={{ flex: 1, color: c.secondary }}>{t.lang || 'Code'}</Text>
+        <Pressable accessibilityRole="button" style={[styles.line, { minHeight: 44 }]} onPress={() => o.copy(t.text)}>
+          <Icon name="copy-outline" size={16} /><Text style={{ color: c.accent }}>Copy code</Text>
+        </Pressable>
+      </View>
+      <ScrollView horizontal nestedScrollEnabled><Text selectable style={[styles.code, { color: c.text }]}>{highlightText(t.text, o)}</Text></ScrollView>
+    </View>;
+    case 'table': return <Table token={token as Tokens.Table} o={o} />;
+    case 'heading': return <Text accessibilityRole="header" selectable style={[body, styles.strong,
+      { fontSize: t.depth === 1 ? 22 : t.depth === 2 ? 20 : 17, lineHeight: 28 }]}>{inline(t.tokens ?? [], o)}</Text>;
+    case 'blockquote': return <View style={{ borderLeftWidth: 3, borderColor: c.accent, paddingLeft: 12 }}>{blocks(t.tokens ?? [], o)}</View>;
     case 'list': {
       const list = token as Tokens.List;
-      return list.items.map((item, position) => <Fragment key={position}>
-        {position > 0 && (list.loose ? '\n\n' : '\n')}
-        {list.ordered ? `${Number(list.start) + position}. ` : '• '}
-        {blocks(item.tokens, colors)}
-      </Fragment>);
+      return <View style={{ gap: list.loose ? 12 : 6 }}>{list.items.map((item, i) =>
+        <View key={i} style={[styles.line, { alignItems: 'flex-start' }]}>
+          {item.task ? <View style={{ paddingTop: 3 }} accessible accessibilityLabel={item.checked ? 'Checked' : 'Unchecked'}>
+            <Icon size={18} name={item.checked ? 'checkbox' : 'square-outline'} /></View>
+            : <Text style={body}>{list.ordered ? String(Number(list.start) + i) + '.' : '•'}</Text>}
+          <View style={{ flex: 1 }}>{blocks(item.tokens, o)}</View>
+        </View>)}</View>;
     }
     default: {
-      const item = token as Tokens.Generic;
-      return item.tokens ? inline(item.tokens, colors) : item.raw;
+      const tokens: Token[] = t.tokens ?? [token];
+      const images: Tokens.Image[] = [];
+      function collect(children: Token[]) {
+        for (const child of children) {
+          if (child.type === 'image') images.push(child as Tokens.Image);
+          else if ('tokens' in child && child.tokens) collect(child.tokens);
+        }
+      }
+      collect(tokens);
+      return <>
+        {tokens.some(x => x.type !== 'image' && x.raw.trim()) && <Text selectable style={body}>{inline(tokens, o)}</Text>}
+        {images.map((image, i) => <Delivery key={image.href + i} path={image.href} label={image.text} />)}
+      </>;
     }
   }
 }
 
-export function Markdown({ text, copy }: { text: string; copy: (text: string) => void }) {
-  const colors = useColors();
-  const { tokens, code, links } = useMemo(() => {
-    const tokens = marked.lexer(text);
-    const code: Tokens.Code[] = [];
-    const links = new Map<string, string>();
-    marked.walkTokens(tokens, token => {
-      if (token.type === 'code') code.push(token as Tokens.Code);
-      if (Platform.OS === 'ios' && token.type === 'link') {
-        const { href, text } = token as Tokens.Link;
-        if (webLink(href) && text !== href) links.set(href, text);
-      }
-    });
-    return { tokens, code, links };
-  }, [text]);
-  return <View>
-    <SelectableText style={[styles.base, { color: colors.text }]}>{blocks(tokens, colors)}</SelectableText>
-    {!!(code.length || links.size) && <View style={styles.actions}>
-      {code.map((snippet, index) => <Pressable key={index} accessibilityRole="button" onPress={() => copy(snippet.text)}
-        style={({ pressed }) => [styles.copy, pressed && { backgroundColor: colors.pressed }]}>
-        <Icon name="copy-outline" size={16} />
-        <Text style={[styles.copyLabel, { color: colors.accent }]}>
-          {code.length === 1 ? 'Copy code' : `Copy code block ${index + 1}`}
-        </Text>
-      </Pressable>)}
-      {Array.from(links, ([href, label]) =>
-        <ActionButton key={href} icon="open-outline" label={label} quiet onPress={() => openLink(href)} />)}
-    </View>}
-  </View>;
+function blocks(tokens: Token[], options: Options) {
+  return <View style={{ gap: 10 }}>{tokens.filter(t => !['space', 'checkbox'].includes(t.type)).map((t, i) =>
+    <Fragment key={i}>{block(t, options)}</Fragment>)}</View>;
 }
 
-const monospace = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
+export const Markdown = memo(function Markdown({ text, copy, highlight }: Props) {
+  const colors = useColors();
+  const tokens = useMemo(() => parseBlocks(text), [text]);
+  return blocks(tokens, { colors, copy, highlight });
+});
+
 const styles = StyleSheet.create({
   base: { fontSize: 16, lineHeight: 24 },
-  heading: { fontWeight: '700', fontSize: 18 },
   strong: { fontWeight: '700' },
-  em: { fontStyle: 'italic' },
-  strike: { textDecorationLine: 'line-through' },
-  link: { textDecorationLine: 'underline' },
-  quote: { fontStyle: 'italic' },
-  actions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
-  copy: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, borderRadius: 9 },
-  copyLabel: { fontSize: 13, fontWeight: '600' },
-  codeText: { fontFamily: monospace, fontSize: 14 },
-  codeInline: { fontFamily: monospace, fontSize: 13 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  code: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14, lineHeight: 21 },
 });

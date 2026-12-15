@@ -1,3 +1,4 @@
+import { chatSource, contextUsage, destination, mergeAgents, savedAgents, type Agent } from './chatDetails.ts';
 import type { Thread } from './activity';
 import type { GatewayEvent, Message, ModelConfirmation, ServerRequest, Session, Snapshot } from './gateway';
 import { speedFrom } from './modelOptions.ts';
@@ -6,6 +7,9 @@ import { cancelRequests, snapshotThread } from './sessionEvents.ts';
 
 export type Chat = Thread & {
   title: string;
+  source: string;
+  usage?: ReturnType<typeof contextUsage>;
+  agents: Agent[];
   model?: string | null;
   provider?: string | null;
   effort?: string | null;
@@ -29,7 +33,13 @@ export function restoreChat(snapshot: Snapshot, previous: Chat | null, fallback?
   const messages = snapshot.display_messages ?? snapshot.messages ?? [];
   const sameRun = snapshot.running && old?.running && old.epoch === thread.epoch &&
     old.generation === thread.generation && old.sequence <= thread.sequence;
+  const reported = chatSource(snapshot) || chatSource(snapshot.info);
+  const previousSource = chatSource(fallback) || old?.source;
+  const source = previousSource && destination(previousSource) && !destination(reported)
+    ? previousSource : reported && reported !== 'local' ? reported : previousSource || reported;
   const chat: Chat = {
+    source, agents: mergeAgents(savedAgents(snapshot), old?.agents ?? [], false),
+    usage: contextUsage(snapshot.usage) ?? contextUsage(snapshot.info?.usage) ?? old?.usage,
     ...thread, title, model: snapshot.info?.model, provider: snapshot.info?.provider,
     effort: snapshot.info?.reasoning_effort,
     effortWire: snapshot.info?.reasoning_effort_wire,
@@ -50,7 +60,15 @@ export function applyChatEvent(current: Chat, event: GatewayEvent, now = Date.no
   const next = { ...current, sequence: event.seq ?? current.sequence };
   const data = event.payload ?? {};
   if (typeof data.revision === 'number') next.revision = Math.max(next.revision, data.revision);
+  next.usage = contextUsage(data.usage) ?? next.usage;
+  if (event.type.startsWith('subagent.') && typeof data.subagent_id === 'string') {
+    next.agents = mergeAgents(next.agents, [{ ...data, subagent_id: data.subagent_id,
+      status: typeof data.status === 'string' ? data.status : event.type === 'subagent.complete' ? 'finished' : 'running' }], false);
+  }
   switch (event.type) {
+    case 'error':
+      error = String(data.message || data.error || 'Hermes reported an error.');
+      break;
     case 'message.start':
       next.running = true;
       next.generation = event.execution_generation ?? next.generation;
@@ -73,7 +91,9 @@ export function applyChatEvent(current: Chat, event: GatewayEvent, now = Date.no
     case 'tool.complete':
       next.activity = '';
       break;
-    case 'session.info':
+    case 'session.info': {
+      const source = chatSource({ source: data.source, created_source: data.created_source });
+      if (source && (destination(source) || !next.source || !destination(next.source))) next.source = source;
       if (typeof data.model === 'string') next.model = data.model;
       if (typeof data.provider === 'string') next.provider = data.provider;
       if (typeof data.reasoning_effort === 'string' || data.reasoning_effort === null) next.effort = data.reasoning_effort;
@@ -83,6 +103,7 @@ export function applyChatEvent(current: Chat, event: GatewayEvent, now = Date.no
       next.generation = event.execution_generation ??
         (typeof data.execution_generation === 'number' ? data.execution_generation : next.generation);
       break;
+    }
     case 'session.updated':
       if (data.operation === 'reasoning' && data.status !== 'deferred') next.nextEffort = undefined;
       if (data.operation === 'model' && data.status === 'confirmation_required' &&

@@ -12,7 +12,7 @@ export type Pairing = {
   scope: string;
 };
 
-// The scope keeps drafts, read markers and notifications private to one pairing.
+// The scope keeps drafts and notifications private to one pairing.
 export async function savePairing(connection: Connection | null, previous?: Pairing | null): Promise<Pairing | null> {
   if (!connection) {
     if (Platform.OS !== 'web') await SecureStore.deleteItemAsync(key);
