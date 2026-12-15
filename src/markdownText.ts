@@ -16,12 +16,32 @@ export function parseBlocks(text: string) {
   catch { return [{ type: 'text', text, raw: text }] as Token[]; }
 }
 
+function hasImage(tokens: Token[]): boolean {
+  return tokens.some(t => t.type === 'image' || ('tokens' in t && t.tokens && hasImage(t.tokens)));
+}
+
+// Android selection handles cannot cross native Text views. Keep consecutive
+// paragraphs together, stopping at anything that needs its own native view.
+export function groupParagraphs(tokens: Token[]) {
+  const groups: (Token | Tokens.Paragraph[])[] = [];
+  for (const token of tokens) {
+    if (token.type === 'space' || token.type === 'checkbox') continue;
+    if (token.type === 'paragraph' && token.tokens && !hasImage(token.tokens)) {
+      const last = groups.at(-1);
+      if (Array.isArray(last)) last.push(token as Tokens.Paragraph);
+      else groups.push([token as Tokens.Paragraph]);
+    } else groups.push(token);
+  }
+  return groups;
+}
+
 function rendered(tokens: Token[], separator = ''): string {
   return tokens.map((token): string => {
     const item = token as Tokens.Generic;
     if (item.type === 'table') {
       const table = token as Tokens.Table;
-      return [table.header, ...table.rows].flat().map(cell => rendered(cell.tokens)).join(' ');
+      const rowText = (row: Tokens.TableCell[]) => row.map(cell => rendered(cell.tokens)).join(' ');
+      return [rowText(table.header), ...table.rows.map(rowText)].join(' ');
     }
     if (item.type === 'list') return rendered((token as Tokens.List).items, ' ');
     if (item.type === 'space' || item.type === 'br') return ' ';

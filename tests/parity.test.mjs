@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { sidebarIndex, sharedRows, writeFlag, loadSidebar } from '../src/sidebar.ts';
 import { applyChatEvent, restoreChat } from '../src/chatState.ts';
 import { contextUsage, destination, mergeAgents, target } from '../src/chatDetails.ts';
-import { parseBlocks, plainText } from '../src/markdownText.ts';
+import { groupParagraphs, parseBlocks, plainText } from '../src/markdownText.ts';
 import { transcriptRows } from '../src/transcriptRows.ts';
 
 const base = { id: 'current', _lineage_ids: ['first', 'current'], message_count: 1002, unread: false,
@@ -113,6 +113,12 @@ test('only valid delegation results produce saved agents and repeated IDs stay u
     {role:'tool',tool_name:'delegate_task',content:result},
   ]}, null);
   assert.deepEqual(chat.agents,[{subagent_id:'a',goal:'Inspect',status:'failed'}]);
+});
+
+test('paragraph selection keeps inline formatting and stops at tables and images', () => {
+  const groups = groupParagraphs(parseBlocks('First **bold**\n\nSecond\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nThird\n\n![image](/file.png)'));
+  assert.deepEqual(groups.map(group => Array.isArray(group) ? group.length : group.type), [2, 'table', 1, 'paragraph']);
+  assert.equal(groups[0][0].tokens[1].type, 'strong');
 });
 
 test('rendered search and previews omit syntax, keep table cells and respect code fences', () => {

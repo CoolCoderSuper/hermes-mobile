@@ -3,6 +3,9 @@ import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { Activity } from '../src/activity.ts';
 import { ThreadController } from '../src/threadController.ts';
+import { parseBlocks, plainText } from '../src/markdownText.ts';
+import { transcriptRows } from '../src/transcriptRows.ts';
+import { pendingQuestions, submittedAnswers } from '../src/clarification.ts';
 
 const session = id => ({ session_id: id, title: id });
 const snapshot = id => ({
@@ -30,6 +33,67 @@ function setup() {
   thread.connect(client);
   return { thread, client, reads, detached, alerts, list };
 }
+
+test('clarify events use the prompt RPC and a late acknowledgement leaves the next question intact', async () => {
+  const { thread, reads, alerts } = setup();
+  thread.choose(session('one'), false);
+  const prompt = { kind: 'clarify', prompt_id: 'p1', execution_generation: 1,
+    question: 'Which?', choices: ['Red', 'Blue'], multi_select: true };
+  thread.onEvent({ type: 'clarify.request', session_id: 'one', seq: 1, payload: prompt });
+  reads[0].resolve({ ...snapshot('one'), running: true });
+  await setImmediate();
+  const [request] = thread.chat.requests;
+  const answers = submittedAnswers(pendingQuestions(request.params), { q0: { selected: ['Red', 'Blue'] } });
+  const sent = thread.respond(request.id, { answers, outcome: 'submitted' });
+  assert.equal(reads[1].method, 'clarify.respond');
+  assert.deepEqual(reads[1].params, { session_id: 'one', prompt_id: 'p1', execution_generation: 1, answer: '["Red","Blue"]' });
+  thread.onEvent({ type: 'clarify.settled', session_id: 'one', seq: 2, payload: { prompt_id: 'p1' } });
+  thread.onEvent({ type: 'clarify.request', session_id: 'one', seq: 3, payload: { ...prompt, prompt_id: 'p2' } });
+  reads[1].resolve({ status: 'resolved', prompt_id: 'p1' });
+  await sent;
+  assert.deepEqual(thread.chat.requests.map(r => r.prompt.prompt_id), ['p2']);
+  assert.deepEqual(alerts, [['one', 'clarify'], ['one', 'clarify']]);
+});
+
+test('a resumed prompt survives a failed reply and Skip sends an empty answer', async () => {
+  const { thread, reads } = setup();
+  thread.choose(session('one'), false);
+  const prompt = { kind: 'clarify', prompt_id: 'p1', execution_generation: 1, question: 'Where?' };
+  reads[0].resolve({ ...snapshot('one'), running: true, prompts: [prompt] });
+  await setImmediate();
+  const [request] = thread.chat.requests;
+  const first = thread.respond(request.id, { answers: { q0: 'Home' }, outcome: 'submitted' });
+  reads[1].reject(new Error('Try again'));
+  await first;
+  assert.equal(thread.chat.requests[0], request);
+  const skip = thread.respond(request.id, { outcome: 'cancelled' });
+  assert.equal(reads[2].params.answer, '');
+  reads[2].resolve({ status: 'resolved', prompt_id: 'p1' });
+  await skip;
+  assert.deepEqual(thread.chat.requests, []);
+});
+
+test('a small table survives completion, preview refresh and transcript replacement', async () => {
+  const { thread, reads, list } = setup();
+  thread.choose(session('one'), false);
+  reads[0].resolve({ ...snapshot('one'), running: true });
+  await setImmediate();
+  const text = '| Name | Value |\n| --- | --- |\n| **Hello** | two |';
+  const event = (seq, type, payload) => thread.onEvent({ session_id: 'one', seq, type, payload });
+  event(1, 'message.delta', { text: text.slice(0, 24) });
+  event(2, 'message.delta', { text: text.slice(24) });
+  event(3, 'message.complete');
+  assert.equal(thread.chat.stream, text);
+  assert.equal(thread.chat.running, false);
+  assert.equal(list.changes, 1);
+  assert.equal(plainText(thread.chat.stream), 'Name Value Hello two');
+  reads[1].resolve({ ...snapshot('one'), last_sequence: 3, display_messages: [{ role: 'assistant', display_content: text }] });
+  await setImmediate();
+  assert.equal(thread.chat.stream, '');
+  const rows = transcriptRows(thread.chat.messages);
+  assert.equal(rows.length, 1);
+  assert.equal(parseBlocks(rows[0].text)[0].type, 'table');
+});
 
 test('a late resume detaches an abandoned chat but leaves a reopened one subscribed', async () => {
   const { thread, reads, detached } = setup();

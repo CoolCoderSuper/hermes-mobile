@@ -225,24 +225,13 @@ export function useHermes(connection: Connection | null, attempt: number, scope:
     }
   }
 
-  function respond(id: string, result: Record<string, unknown>) {
-    const current = thread.chat;
-    if (!current || !gateway.current || !current.requests.some(request => request.id === id)) return;
-    try {
-      gateway.current.respond(id, result);
-      thread.publish({ ...current, requests: current.requests.filter(request => request.id !== id) });
-    } catch (cause) {
-      thread.setError(errorText(cause));
-    }
-  }
-
   return {
     drafts, alerts, status, busy, choose,
     conversations: {
       drafts, status, busy, connectionError, sessions: sidebar.rows, cursor, listBusy, listError, sidebar, refresh: list.refresh,
     },
     conversation: {
-      ...view, status, connectionError, client: gateway.current, connection, read: sidebar.read, setReading: sidebar.setReading, setVisibleThread, respond,
+      ...view, status, connectionError, client: gateway.current, connection, read: sidebar.read, setReading: sidebar.setReading, setVisibleThread, respond: thread.respond,
       onRoster: thread.onRoster, retryThread: () => thread.retryThread(), dismissError: () => thread.setError(''),
       composer: {
         chat: view.chat, attaching: view.attaching, status, drafts, busy, send, stop, loadModels,

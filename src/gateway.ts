@@ -67,7 +67,12 @@ export type Message = {
   row_id?: number;
   timestamp?: number | string | null;
 };
-export type ServerRequest = { id: string; method: string; params: Record<string, unknown> };
+export type ServerRequest = {
+  id: string;
+  method: string;
+  params: Record<string, unknown>;
+  prompt?: { prompt_id: string; execution_generation: number };
+};
 export type Snapshot = {
   source?: string;
   created_source?: string;
@@ -95,6 +100,7 @@ export type Snapshot = {
   last_sequence: number;
   replay_epoch?: string;
   open_requests?: ServerRequest[] | null;
+  prompts?: Record<string, unknown>[] | null;
 };
 
 export type GatewayEvent = {

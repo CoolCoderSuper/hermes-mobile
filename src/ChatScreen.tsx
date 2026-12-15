@@ -18,8 +18,8 @@ import { DeliveryConnection } from './Delivery';
 import { NavigationSheet } from './NavigationSheet';
 import { Tasks } from './Tasks';
 import { Composer } from './Composer';
-import { Markdown } from './Markdown';
-import { MessageTime, Transcript } from './Transcript';
+import { pendingQuestions, submittedAnswers, type DraftAnswers } from './clarification';
+import { Transcript } from './Transcript';
 import { transcriptRows } from './transcriptRows';
 import { ActionButton, IconButton, useColors } from './ui';
 import type { Conversation } from './useHermes';
@@ -57,39 +57,45 @@ function Approval({ request, respond, online }: ResponseProps) {
   </View>;
 }
 
-type Question = { qid: string; question: string; choices?: string[] };
-
-function isSingleChoice(value: unknown): value is Question {
-  if (!value || typeof value !== 'object') return false;
-  const { qid, question, choices, multi_select } = value as Record<string, unknown>;
-  return !multi_select && typeof qid === 'string' && !!qid && !Object.hasOwn(Object.prototype, qid) && typeof question === 'string' &&
-    (choices == null || (Array.isArray(choices) && choices.every(choice => typeof choice === 'string')));
-}
-
 function Clarification({ request, respond, online }: ResponseProps) {
   const colors = useColors();
-  const [answers, setAnswers] = useState<Record<string, string>>(() => {
-    const initial = Object.entries(request.params.answers ?? {});
-    return Object.fromEntries(initial.filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
-  });
-  const questions = request.params.questions;
-  if (!Array.isArray(questions) || !questions.length || !questions.every(isSingleChoice)) {
+  const [drafts, setDrafts] = useState<DraftAnswers>({});
+  const questions = pendingQuestions(request.params);
+  if (!questions) {
     return <Text style={[styles.body, { color: colors.secondary }]}>Respond to this clarification in Hermes Desktop.</Text>;
+  }
+  if (!questions.length) return null;
+  const answers = submittedAnswers(questions, drafts);
+  function edit(qid: string, text: string) {
+    setDrafts(old => ({ ...old, [qid]: { ...old[qid], text } }));
+  }
+  function toggle(qid: string, choice: string) {
+    setDrafts(old => {
+      const selected = old[qid]?.selected ?? [];
+      const next = selected.includes(choice) ? selected.filter(x => x !== choice) : [...selected, choice];
+      return { ...old, [qid]: { ...old[qid], selected: next } };
+    });
   }
   return <View style={[styles.request, { backgroundColor: colors.grouped }]}>
     <Text style={[styles.requestTitle, { color: colors.text }]}>Hermes has a question</Text>
-    {questions.map(({ qid, question, choices }) => <View key={qid} style={styles.question}>
+    {questions.map(({ qid, question, choices, multi_select }) => <View key={qid} style={styles.question}>
       <Text style={[styles.body, { color: colors.text }]}>{question}</Text>
-      {!!choices?.length && <View style={styles.actions}>{choices.map(choice => <ActionButton key={choice} label={choice}
-        quiet={answers[qid] !== choice} onPress={() => setAnswers(previous => ({ ...previous, [qid]: choice }))} />)}</View>}
-      <TextInput accessibilityLabel={question} placeholder={choices?.length ? 'Or type an answer' : 'Your answer'}
-        placeholderTextColor={colors.secondary} value={answers[qid] ?? ''}
-        onChangeText={text => setAnswers(previous => ({ ...previous, [qid]: text }))}
+      {multi_select && <Text style={{ color: colors.secondary }}>Select all that apply</Text>}
+      {!!choices?.length && <View style={styles.actions}>{choices.map((choice, i) => {
+        const picked = multi_select ? drafts[qid]?.selected?.includes(choice) : drafts[qid]?.text === choice;
+        return <ActionButton key={i} label={choice} quiet={!picked}
+          icon={multi_select ? picked ? 'checkbox' : 'square-outline' : undefined}
+          onPress={() => multi_select ? toggle(qid, choice) : edit(qid, choice)} />;
+      })}</View>}
+      <TextInput accessibilityLabel={question}
+        placeholder={multi_select ? 'Add another answer' : choices?.length ? 'Or type an answer' : 'Your answer'}
+        placeholderTextColor={colors.secondary} value={drafts[qid]?.text ?? ''}
+        onChangeText={text => edit(qid, text)}
         style={[styles.answerField, { color: colors.text, backgroundColor: colors.surface }]} />
     </View>)}
     <View style={styles.actions}>
-      <ActionButton label="Answer" disabled={!online || !questions.every(({ qid }) => answers[qid]?.trim())}
-        onPress={() => respond({ answers, outcome: 'submitted' })} />
+      <ActionButton label="Answer" disabled={!online || !answers}
+        onPress={() => answers && respond({ answers, outcome: 'submitted' })} />
       <ActionButton label="Skip" quiet disabled={!online} onPress={() => respond({ outcome: 'cancelled' })} />
     </View>
   </View>;
@@ -297,22 +303,12 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
         follow.current = false;
         setLimit(previous => previous + 60);
       }} />}
-      <Transcript key={end ?? 'latest'} messages={windowRows} limit={limit} copy={copy} onPosition={position}
+      <Transcript key={end ?? 'latest'} messages={windowRows} chat={end === undefined ? chat : null} limit={limit} copy={copy} onPosition={position}
         selected={match && messages[match.index]?.key} highlight={match?.query} />
       {end !== undefined && <ActionButton label="Show newer messages" quiet onPress={() => {
         setLimit(n => n + 60);
         setEnd(end + 60 >= messages.length ? undefined : end + 60);
       }} />}
-      {end === undefined && !!chat && !!(chat.stream || chat.running) && <View style={styles.reply}>
-        {!!chat.stream && <Markdown text={chat.stream} copy={copy} />}
-        {chat.running && <View style={styles.replyLabel}>
-          <ActivityIndicator color={colors.accent} size="small" />
-          <Text accessibilityLiveRegion="polite" style={{ color: colors.secondary }}>
-            {chat.activity || (chat.stream ? 'Responding…' : 'Thinking…')}
-          </Text>
-        </View>}
-        <MessageTime timestamp={chat.replyStartedAt} />
-      </View>}
       {chat?.requests.map(request => {
         const props = { request, online, respond: (result: Record<string, unknown>) => hermes.respond(request.id, result) };
         if (request.method === 'approval') return <Approval key={request.id} {...props} />;
@@ -348,8 +344,6 @@ const styles = StyleSheet.create({
   emptyTranscript: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
   emptyState: { alignItems: 'center', gap: 11 },
   welcome: { width: '65%', maxWidth: 250, height: 200, maxHeight: '88%', opacity: 0.18 },
-  reply: { gap: 8 },
-  replyLabel: { flexDirection: 'row', gap: 7, alignItems: 'center' },
   body: { fontSize: 16, lineHeight: 24 },
   copied: { alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 14, marginBottom: 5 },
   jump: { position: 'absolute', alignSelf: 'center', bottom: '100%', marginBottom: 10, borderWidth: StyleSheet.hairlineWidth, borderRadius: 24 },

@@ -2,8 +2,8 @@ import type { Token, Tokens } from 'marked';
 import { Fragment, memo, useMemo } from 'react';
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Delivery } from './Delivery';
-import { parseBlocks } from './markdownText';
-import { Icon, useColors } from './ui';
+import { parseBlocks, groupParagraphs } from './markdownText';
+import { Icon, SelectableText, useColors } from './ui';
 
 type Props = { text: string; copy: (text: string) => void; highlight?: string };
 type Colors = ReturnType<typeof useColors>;
@@ -98,8 +98,12 @@ function block(token: Token, o: Options): React.ReactNode {
 }
 
 function blocks(tokens: Token[], options: Options) {
-  return <View style={{ gap: 10 }}>{tokens.filter(t => !['space', 'checkbox'].includes(t.type)).map((t, i) =>
-    <Fragment key={i}>{block(t, options)}</Fragment>)}</View>;
+  return <View style={{ gap: 10 }}>{groupParagraphs(tokens).map((group, i) =>
+    Array.isArray(group)
+      ? <SelectableText key={i} style={[styles.base, { color: options.colors.text }]}>
+          {group.map((paragraph, j) => <Fragment key={j}>{j > 0 && '\n\n'}{inline(paragraph.tokens, options)}</Fragment>)}
+        </SelectableText>
+      : <Fragment key={i}>{block(group, options)}</Fragment>)}</View>;
 }
 
 export const Markdown = memo(function Markdown({ text, copy, highlight }: Props) {

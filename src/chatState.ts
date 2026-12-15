@@ -1,3 +1,4 @@
+import { clarificationPrompt, snapshotRequests } from './clarification.ts';
 import { chatSource, contextUsage, destination, mergeAgents, savedAgents, type Agent } from './chatDetails.ts';
 import type { Thread } from './activity';
 import type { GatewayEvent, Message, ModelConfirmation, ServerRequest, Session, Snapshot } from './gateway';
@@ -48,7 +49,7 @@ export function restoreChat(snapshot: Snapshot, previous: Chat | null, fallback?
     modelConfirmation: old?.modelConfirmation,
     revision: snapshot.revision ?? 0,
     messages, running: snapshot.running,
-    requests: snapshot.open_requests ?? [], stream: sameRun ? old.stream : '', activity: '',
+    requests: snapshotRequests(snapshot), stream: sameRun ? old.stream : '', activity: '',
     replyStartedAt: sameRun ? old.replyStartedAt : undefined,
   };
   return { chat, lastSeen: sameRun && old.stream ? old.sequence : 0 };
@@ -122,6 +123,18 @@ export function applyChatEvent(current: Chat, event: GatewayEvent, now = Date.no
     case 'session.title':
       if (typeof data.title === 'string' && data.title.trim()) {
         next.title = data.title;
+      }
+      break;
+    case 'clarify.request': {
+      const request = clarificationPrompt(data, event.execution_generation ?? current.generation);
+      if (request && !current.requests.some(item => item.id === request.id)) {
+        next.requests = [...current.requests, request];
+      }
+      break;
+    }
+    case 'clarify.settled':
+      if (typeof data.prompt_id === 'string') {
+        next.requests = current.requests.filter(item => item.prompt?.prompt_id !== data.prompt_id);
       }
       break;
     case 'request.cancel':

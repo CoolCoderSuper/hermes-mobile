@@ -1,5 +1,6 @@
-import { memo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { Chat } from './chatState';
 import { Markdown } from './Markdown';
 import { messageDate } from './transcriptRows';
 import type { transcriptRows, WorkRow } from './transcriptRows';
@@ -8,34 +9,62 @@ import { Icon, IconButton, SelectableText, useColors } from './ui';
 type Props = {
   messages: ReturnType<typeof transcriptRows>;
   limit: number;
+  chat?: Pick<Chat, 'id' | 'running' | 'stream' | 'activity' | 'replyStartedAt'> | null;
   onPosition?: (key: string | number, y: number) => void;
   selected?: string | number;
   highlight?: string;
   copy: (text: string) => void;
 };
 
-// Keep editing the composer and streaming a reply from re-rendering the entire history.
-export const Transcript = memo(function Transcript({ messages, limit, copy, selected, highlight, onPosition }: Props) {
-  const colors = useColors();
-  return messages.slice(-limit).map(message => {
-    if (message.role === 'work') return <WorkActivity key={message.key} entries={message.entries} duration={message.duration} />;
-    const isUser = message.role === 'user';
-    const active = selected === message.key;
-    return <View key={message.key} onLayout={event => onPosition?.(message.key, event.nativeEvent.layout.y)}
-      style={[isUser ? styles.userMessage : styles.reply, active && { borderLeftWidth: 3, borderColor: colors.accent, paddingLeft: 6 }]}>
-      {message.kind === 'steer' && <Text style={{ color: colors.secondary }}>Steering</Text>}
-      <View style={isUser ? [styles.userBubble, { backgroundColor: colors.tint }] : undefined}>
-        <Markdown text={message.text} copy={copy} highlight={active ? highlight : undefined} />
-      </View>
-      <View style={[styles.metadata, isUser && styles.userMetadata]}>
-        <MessageTime timestamp={message.timestamp} />
-        <IconButton name="copy-outline" size={16} label={isUser ? 'Copy message' : 'Copy reply'} onPress={() => void copy(message.text)} />
-      </View>
-    </View>;
-  });
+// Keep the last reply in the same React slot through message.complete and
+// session.resume, even if the snapshot inserts tool activity ahead of it.
+export const Transcript = memo(function Transcript({ messages, limit, chat, ...props }: Props) {
+  const live = chat && (chat.stream || chat.running) ? chat : null;
+  const last = messages.at(-1);
+  const saved = chat && !live && last?.role === 'assistant' ? last : null;
+  const history = useMemo(() => messages.slice(-limit, saved ? -1 : undefined), [messages, limit, saved]);
+  return <>
+    <History messages={history} {...props} />
+    {(live || saved) && <MessageView key={chat?.id} message={saved} live={live} {...props} />}
+  </>;
 });
 
-export function MessageTime({ timestamp }: { timestamp?: number | string | null }) {
+type RowProps = Omit<Props, 'messages' | 'limit' | 'chat'>;
+
+const History = memo(function History({ messages, ...props }: RowProps & Pick<Props, 'messages'>) {
+  return messages.map(message => message.role === 'work'
+    ? <WorkActivity key={message.key} entries={message.entries} duration={message.duration} />
+    : <MessageView key={message.key} message={message} {...props} />);
+});
+
+function MessageView({ message, live, copy, selected, highlight, onPosition }: RowProps & {
+  message: Exclude<Props['messages'][number], WorkRow> | null;
+  live?: Props['chat'];
+}) {
+  const colors = useColors();
+  const isUser = message?.role === 'user';
+  const active = message && selected === message.key;
+  const text = message?.text ?? live?.stream ?? '';
+  return <View onLayout={event => message && onPosition?.(message.key, event.nativeEvent.layout.y)}
+    style={[isUser ? styles.userMessage : styles.reply, active && { borderLeftWidth: 3, borderColor: colors.accent, paddingLeft: 6 }]}>
+    {message?.kind === 'steer' && <Text style={{ color: colors.secondary }}>Steering</Text>}
+    {!!text && <View style={isUser ? [styles.userBubble, { backgroundColor: colors.tint }] : undefined}>
+      <Markdown text={text} copy={copy} highlight={active ? highlight : undefined} />
+    </View>}
+    {live?.running && <View style={styles.replyLabel}>
+      <ActivityIndicator color={colors.accent} size="small" />
+      <Text accessibilityLiveRegion="polite" style={{ color: colors.secondary }}>
+        {live.activity || (text ? 'Responding…' : 'Thinking…')}
+      </Text>
+    </View>}
+    <View style={[styles.metadata, isUser && styles.userMetadata]}>
+      <MessageTime timestamp={message?.timestamp ?? live?.replyStartedAt} />
+      {message && <IconButton name="copy-outline" size={16} label={isUser ? 'Copy message' : 'Copy reply'} onPress={() => void copy(text)} />}
+    </View>
+  </View>;
+}
+
+function MessageTime({ timestamp }: { timestamp?: number | string | null }) {
   const colors = useColors();
   const date = messageDate(timestamp);
   if (!date) return null;
@@ -73,6 +102,7 @@ function WorkActivity({ entries, duration }: Pick<WorkRow, 'entries' | 'duration
 
 const styles = StyleSheet.create({
   reply: { gap: 8 },
+  replyLabel: { flexDirection: 'row', gap: 7, alignItems: 'center' },
   body: { fontSize: 16, lineHeight: 24 },
   userMessage: { gap: 1, alignItems: 'flex-end' },
   userBubble: { alignSelf: 'flex-end', maxWidth: '86%', borderRadius: 19, borderBottomRightRadius: 5, paddingVertical: 9, paddingHorizontal: 14 },

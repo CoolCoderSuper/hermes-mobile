@@ -1,3 +1,4 @@
+import { clarificationPrompt, snapshotRequests } from './clarification.ts';
 import type { Activity } from './activity';
 import { mergeAgents, type Agent } from './chatDetails.ts';
 import { applyChatEvent, restoreChat, type Chat } from './chatState.ts';
@@ -179,6 +180,10 @@ export class ThreadController {
       if (event.type === 'message.start' && event.execution_generation !== undefined) {
         watched.generation = event.execution_generation;
       }
+      if (event.type === 'clarify.request') {
+        const request = clarificationPrompt(event.payload ?? {}, event.execution_generation ?? watched.generation);
+        if (request) this.activity.request(watched.storedId, request);
+      }
       if (event.type === 'message.complete') {
         this.complete(watched.storedId, event);
         this.onBackgroundComplete?.(watched.storedId);
@@ -199,6 +204,10 @@ export class ThreadController {
     }
     const { chat: next, error } = applyChatEvent(current, event);
     this.publish(next);
+    if (event.type === 'clarify.request' && next.requests.length > current.requests.length) {
+      this.activity.watch(next);
+      this.activity.request(next.storedId, next.requests[next.requests.length - 1]);
+    }
     if (error) this.setError(error);
     if (next.title !== current.title) {
       this.selected = { session_id: next.storedId, title: next.title, source: next.source };
@@ -214,6 +223,29 @@ export class ThreadController {
       this.activity.watch(next);
     }
   }
+
+  respond = async (id: string, result: Record<string, unknown>) => {
+    const client = this.client;
+    const chat = this.chat;
+    const request = chat?.requests.find(item => item.id === id);
+    if (!client || !chat || !request) return;
+    try {
+      if (request.prompt) {
+        const answer = result.outcome === 'cancelled' ? '' : (result.answers as Record<string, string>)?.q0;
+        if (typeof answer !== 'string') return;
+        await client.call('clarify.respond', { session_id: chat.id, ...request.prompt, answer });
+      } else {
+        client.respond(id, result);
+      }
+      // A settled event or the next question can arrive before the RPC reply.
+      const latest = this.chat;
+      if (this.client === client && latest?.requests.includes(request)) {
+        this.publish({ ...latest, requests: latest.requests.filter(item => item !== request) });
+      }
+    } catch (cause) {
+      if (this.client === client && this.chat?.requests.includes(request)) this.setError(errorText(cause));
+    }
+  };
 
   onRequest(request: ServerRequest) {
     if (typeof request.params.session_id === 'string') this.activity.request(request.params.session_id, request);
@@ -237,12 +269,13 @@ export class ThreadController {
           session_id: thread.storedId, display_projection: true,
         });
         if (this.client !== client || thread.storedId === this.selected?.session_id) continue;
-        if (!this.activity.find(thread.storedId) || (!snapshot.running && !snapshot.open_requests?.length)) {
+        const requests = snapshotRequests(snapshot);
+        if (!this.activity.find(thread.storedId) || (!snapshot.running && !requests.length)) {
           if (this.activity.finish(thread.storedId, 'complete')) this.onBackgroundComplete?.(thread.storedId);
           this.detach(client, snapshot.session_id, snapshot.subscription_id);
         } else {
           this.activity.watch(snapshotThread(snapshot, thread.storedId));
-          for (const request of snapshot.open_requests ?? []) this.activity.request(thread.storedId, request);
+          for (const request of requests) this.activity.request(thread.storedId, request);
         }
       } catch (cause) {
         if (this.client === client && cause instanceof RpcError) this.activity.finish(thread.storedId, 'silent');
