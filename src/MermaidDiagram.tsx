@@ -94,9 +94,9 @@ function Expanded({ drawing, close }: { drawing: Drawing; close: () => void }) {
   </Modal>;
 }
 
-type Props = { text: string; copy: (text: string) => void; highlight?: string; children: ReactNode };
+type Props = { text: string; highlight?: string; children: ReactNode };
 
-export function MermaidDiagram({ text, copy, highlight, children }: Props) {
+export function MermaidDiagram({ text, highlight, children }: Props) {
   const colors = useColors();
   const id = useId();
   const [width, setWidth] = useState(0);
@@ -127,7 +127,6 @@ export function MermaidDiagram({ text, copy, highlight, children }: Props) {
       {drawing && <Pressable accessibilityRole="button" style={styles.button} onPress={() => setSource(!source)}>
         <Text style={{ color: colors.accent }}>{source ? 'Diagram' : 'Code'}</Text>
       </Pressable>}
-      <IconButton name="copy-outline" size={19} label="Copy Mermaid code" onPress={() => copy(text)} />
       {drawing && <IconButton name="expand-outline" size={19} label="Expand diagram" onPress={() => setExpanded(true)} />}
     </View>
     <View style={{ margin: 10 }} onLayout={e => setWidth(Math.floor(e.nativeEvent.layout.width))}>

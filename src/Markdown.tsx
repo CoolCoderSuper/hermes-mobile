@@ -62,7 +62,7 @@ function block(token: Token, o: Options): React.ReactNode {
     case 'code': {
       const code = token as Tokens.Code;
       const source = <ScrollView horizontal nestedScrollEnabled><Text selectable style={[styles.code, { color: c.text }]}>{highlightText(code.text, o)}</Text></ScrollView>;
-      if (isMermaid(code)) return <MermaidDiagram key={code.text} text={code.text} copy={o.copy} highlight={o.highlight}>{source}</MermaidDiagram>;
+      if (isMermaid(code)) return <MermaidDiagram key={code.text} text={code.text} highlight={o.highlight}>{source}</MermaidDiagram>;
       return <View style={{ backgroundColor: c.code, borderRadius: 10, paddingHorizontal: 12, paddingBottom: 12 }}>
         <View style={styles.line}>
           <Text numberOfLines={1} style={{ flex: 1, color: c.secondary }}>{code.lang || 'Code'}</Text>
