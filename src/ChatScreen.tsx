@@ -304,6 +304,7 @@ export function ChatScreen({ navigation, route, hermes, retry }: Props) {
         setLimit(previous => previous + 60);
       }} />}
       <Transcript key={end ?? 'latest'} messages={windowRows} chat={end === undefined ? chat : null} limit={limit} copy={copy} onPosition={position}
+        subscribeProgress={hermes.subscribeProgress}
         selected={match && messages[match.index]?.key} highlight={match?.query} />
       {end !== undefined && <ActionButton label="Show newer messages" quiet onPress={() => {
         setLimit(n => n + 60);

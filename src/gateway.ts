@@ -112,7 +112,7 @@ export type GatewayEvent = {
   payload?: Record<string, unknown>;
 };
 
-export const CLIENT = { name: 'hermes-mobile', version: '1.0.1', kind: 'mobile' };
+export const CLIENT = { name: 'hermes-mobile', version: '1.0.4', kind: 'mobile' };
 const PROTOCOL = 'hermes-gateway-v1';
 const TIMEOUT = 15_000;
 

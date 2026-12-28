@@ -2,7 +2,8 @@ import type { Token, Tokens } from 'marked';
 import { Fragment, memo, useMemo } from 'react';
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Delivery } from './Delivery';
-import { parseBlocks, groupParagraphs } from './markdownText';
+import { parseBlocks, groupParagraphs, isMermaid, tableColumns } from './markdownText';
+import { MermaidDiagram } from './MermaidDiagram';
 import { Icon, SelectableText, useColors } from './ui';
 
 type Props = { text: string; copy: (text: string) => void; highlight?: string };
@@ -38,11 +39,13 @@ function inline(tokens: Token[], o: Options): React.ReactNode {
 
 function Table({ token, o }: { token: Tokens.Table; o: Options }) {
   const c = o.colors;
-  return <ScrollView horizontal nestedScrollEnabled style={{ borderWidth: 1, borderColor: c.separator, borderRadius: 9 }}>
-    <View>{[token.header, ...token.rows].map((cells, row) =>
+  const columns = tableColumns(token);
+  return <ScrollView horizontal nestedScrollEnabled contentContainerStyle={{ flexGrow: 1 }}
+    style={{ borderWidth: 1, borderColor: c.separator, borderRadius: 9 }}>
+    <View style={{ flexGrow: 1 }}>{[token.header, ...token.rows].map((cells, row) =>
       <View key={row} style={{ flexDirection: 'row', backgroundColor: row ? c.background : c.grouped }}>
         {cells.map((cell, col) => <Text key={col} selectable style={{ color: c.text, fontWeight: row ? '400' : '700',
-          width: 142, textAlign: cell.align || 'left', padding: 10, lineHeight: 21,
+          ...columns[col], textAlign: cell.align || 'left', padding: 10, lineHeight: 21,
           borderColor: c.separator, borderLeftWidth: col ? StyleSheet.hairlineWidth : 0,
           borderTopWidth: row ? StyleSheet.hairlineWidth : 0 }}>{inline(cell.tokens, o)}</Text>)}
       </View>)}</View>
@@ -56,15 +59,20 @@ function block(token: Token, o: Options): React.ReactNode {
   switch (token.type) {
     case 'delivery': return <Delivery path={t.text} />;
     case 'hr': return <View style={{ height: 1, backgroundColor: c.separator }} />;
-    case 'code': return <View style={{ backgroundColor: c.code, borderRadius: 10, paddingHorizontal: 12, paddingBottom: 12 }}>
-      <View style={styles.line}>
-        <Text numberOfLines={1} style={{ flex: 1, color: c.secondary }}>{t.lang || 'Code'}</Text>
-        <Pressable accessibilityRole="button" style={[styles.line, { minHeight: 44 }]} onPress={() => o.copy(t.text)}>
-          <Icon name="copy-outline" size={16} /><Text style={{ color: c.accent }}>Copy code</Text>
-        </Pressable>
-      </View>
-      <ScrollView horizontal nestedScrollEnabled><Text selectable style={[styles.code, { color: c.text }]}>{highlightText(t.text, o)}</Text></ScrollView>
-    </View>;
+    case 'code': {
+      const code = token as Tokens.Code;
+      const source = <ScrollView horizontal nestedScrollEnabled><Text selectable style={[styles.code, { color: c.text }]}>{highlightText(code.text, o)}</Text></ScrollView>;
+      if (isMermaid(code)) return <MermaidDiagram key={code.text} text={code.text} copy={o.copy} highlight={o.highlight}>{source}</MermaidDiagram>;
+      return <View style={{ backgroundColor: c.code, borderRadius: 10, paddingHorizontal: 12, paddingBottom: 12 }}>
+        <View style={styles.line}>
+          <Text numberOfLines={1} style={{ flex: 1, color: c.secondary }}>{code.lang || 'Code'}</Text>
+          <Pressable accessibilityRole="button" style={[styles.line, { minHeight: 44 }]} onPress={() => o.copy(code.text)}>
+            <Icon name="copy-outline" size={16} /><Text style={{ color: c.accent }}>Copy code</Text>
+          </Pressable>
+        </View>
+        {source}
+      </View>;
+    }
     case 'table': return <Table token={token as Tokens.Table} o={o} />;
     case 'heading': return <Text accessibilityRole="header" selectable style={[body, styles.strong,
       { fontSize: t.depth === 1 ? 22 : t.depth === 2 ? 20 : 17, lineHeight: 28 }]}>{inline(t.tokens ?? [], o)}</Text>;

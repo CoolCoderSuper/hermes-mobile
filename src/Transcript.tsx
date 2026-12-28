@@ -1,6 +1,7 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Chat } from './chatState';
+import type { ThreadController } from './threadController';
 import { Markdown } from './Markdown';
 import { messageDate } from './transcriptRows';
 import type { transcriptRows, WorkRow } from './transcriptRows';
@@ -9,7 +10,8 @@ import { Icon, IconButton, SelectableText, useColors } from './ui';
 type Props = {
   messages: ReturnType<typeof transcriptRows>;
   limit: number;
-  chat?: Pick<Chat, 'id' | 'running' | 'stream' | 'activity' | 'replyStartedAt'> | null;
+  chat?: Chat | null;
+  subscribeProgress?: ThreadController['subscribeProgress'];
   onPosition?: (key: string | number, y: number) => void;
   selected?: string | number;
   highlight?: string;
@@ -18,8 +20,18 @@ type Props = {
 
 // Keep the last reply in the same React slot through message.complete and
 // session.resume, even if the snapshot inserts tool activity ahead of it.
-export const Transcript = memo(function Transcript({ messages, limit, chat, ...props }: Props) {
-  const live = chat && (chat.stream || chat.running) ? chat : null;
+export const Transcript = memo(function Transcript({ messages, limit, chat, subscribeProgress, ...props }: Props) {
+  // Let React schedule live text as local state. A new snapshot (including
+  // completion or a chat switch) takes precedence over any queued update.
+  const [progress, setProgress] = useState<{ base: Chat; latest: Chat }>();
+  useEffect(() => {
+    setProgress(undefined);
+    if (chat && subscribeProgress) {
+      return subscribeProgress(chat, latest => setProgress({ base: chat, latest }));
+    }
+  }, [chat, subscribeProgress]);
+  const current = progress && progress.base === chat ? progress.latest : chat;
+  const live = current && (current.stream || current.running) ? current : null;
   const last = messages.at(-1);
   const saved = chat && !live && last?.role === 'assistant' ? last : null;
   const history = useMemo(() => messages.slice(-limit, saved ? -1 : undefined), [messages, limit, saved]);
@@ -29,7 +41,7 @@ export const Transcript = memo(function Transcript({ messages, limit, chat, ...p
   </>;
 });
 
-type RowProps = Omit<Props, 'messages' | 'limit' | 'chat'>;
+type RowProps = Omit<Props, 'messages' | 'limit' | 'chat' | 'subscribeProgress'>;
 
 const History = memo(function History({ messages, ...props }: RowProps & Pick<Props, 'messages'>) {
   return messages.map(message => message.role === 'work'

@@ -58,6 +58,7 @@ export function restoreChat(snapshot: Snapshot, previous: Chat | null, fallback?
 // Only ordered events for this conversation reach this point. The caller handles I/O.
 export function applyChatEvent(current: Chat, event: GatewayEvent, now = Date.now() / 1000) {
   let error: string | undefined;
+  let progress = false;
   const next = { ...current, sequence: event.seq ?? current.sequence };
   const data = event.payload ?? {};
   if (typeof data.revision === 'number') next.revision = Math.max(next.revision, data.revision);
@@ -81,15 +82,18 @@ export function applyChatEvent(current: Chat, event: GatewayEvent, now = Date.no
       next.replyStartedAt ??= now;
       break;
     case 'message.delta':
+      progress = true;
       if (typeof data.text === 'string') {
         next.stream += data.text;
         next.activity = '';
       }
       break;
     case 'tool.start':
+      progress = true;
       next.activity = typeof data.name === 'string' ? `Running ${data.name}` : 'Running a tool';
       break;
     case 'tool.complete':
+      progress = true;
       next.activity = '';
       break;
     case 'session.info': {
@@ -147,6 +151,9 @@ export function applyChatEvent(current: Chat, event: GatewayEvent, now = Date.no
       next.running = false;
       next.requests = [];
       break;
+    default:
+      // Unrendered gateway events can also arrive at token frequency.
+      progress = next.agents === current.agents && next.usage === current.usage;
   }
-  return { chat: next, error };
+  return { chat: next, error, progress };
 }

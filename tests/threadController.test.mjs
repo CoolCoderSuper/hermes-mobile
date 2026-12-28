@@ -73,6 +73,85 @@ test('a resumed prompt survives a failed reply and Skip sends an empty answer', 
   assert.deepEqual(thread.chat.requests, []);
 });
 
+test('a burst updates the live reply at most once per window without publishing the whole app', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { thread } = setup();
+  thread.acceptSnapshot({ ...snapshot('one'), running: true });
+  const base = thread.snapshot();
+  const renders = [];
+  const updates = [];
+  thread.subscribe(() => updates.push(thread.snapshot()));
+  thread.subscribeProgress(base.chat, chat => renders.push(chat));
+  const delta = seq => thread.onEvent({ type: 'message.delta', session_id: 'one', seq, payload: { text: String(seq) } });
+  const chunks = Array.from({ length: 2000 }, (_, i) => i + 1);
+  for (const seq of chunks) delta(seq);
+  t.mock.timers.tick(49);
+  delta(2000); // overlap from the replay log
+  assert.equal(thread.chat.sequence, 2000);
+  assert.equal(thread.chat.stream, chunks.join(''));
+  assert.equal(thread.snapshot(), base);
+  assert.equal(renders.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(renders, [thread.chat]);
+  thread.onEvent({ type: 'tool.start', session_id: 'one', seq: 2001, payload: { name: 'read' } });
+  t.mock.timers.tick(50);
+  assert.equal(renders[1].activity, 'Running read');
+  delta(2002);
+  assert.equal(updates.length, 0);
+  thread.onEvent({ type: 'message.complete', session_id: 'one', seq: 2003 });
+  assert.equal(updates[0].chat.stream, chunks.join('') + '2002');
+  assert.equal(updates[0].chat.running, false);
+  assert.equal(updates[0].chat.activity, '');
+  t.mock.timers.tick(100);
+  assert.equal(renders.length, 2);
+});
+
+test('a late transcript catches up and a pending update cannot cross a chat switch', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { thread } = setup();
+  thread.acceptSnapshot({ ...snapshot('one'), running: true });
+  thread.onEvent({ type: 'message.delta', session_id: 'one', seq: 1, payload: { text: 'one' } });
+  t.mock.timers.tick(50);
+  const rendered = [];
+  const unsubscribe = thread.subscribeProgress(thread.snapshot().chat, chat => rendered.push(chat.stream));
+  assert.deepEqual(rendered, ['one']);
+  thread.onEvent({ type: 'message.delta', session_id: 'one', seq: 2, payload: { text: ' more' } });
+  thread.choose(null, false);
+  thread.acceptSnapshot({ ...snapshot('two'), running: true });
+  thread.onEvent({ type: 'message.delta', session_id: 'two', seq: 1, payload: { text: 'two' } });
+  t.mock.timers.tick(50);
+  unsubscribe();
+  assert.deepEqual(rendered, ['one']);
+  assert.equal(thread.chat.stream, 'two');
+  thread.disconnect();
+  assert.equal(thread.snapshot().chat.stream, 'two');
+});
+
+test('buffered events preserve the latest sequence and surface approval and failure immediately', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { thread, reads } = setup();
+  thread.choose(session('one'), false);
+  for (let seq = 1; seq <= 200; seq++) {
+    thread.onEvent({ session_id: 'one', seq, type: seq % 2 ? 'message.delta' : 'tool.progress', payload: { text: 'a' } });
+  }
+  thread.onRequest({ id: 'request', method: 'approval', params: { session_id: 'one' } });
+  reads[0].resolve({ ...snapshot('one'), running: true });
+  await setImmediate();
+  const { chat } = thread.snapshot();
+  assert.equal(chat.stream, 'a'.repeat(100));
+  assert.equal(chat.sequence, 200);
+  assert.equal(chat.requests[0].id, 'request');
+  const last = [];
+  thread.subscribeProgress(chat, value => last.push(value));
+  thread.onEvent({ session_id: 'one', seq: 201, type: 'message.delta', payload: { text: '!' } });
+  thread.onEvent({ session_id: 'one', seq: 202, type: 'message.complete', payload: { error: 'Stopped' } });
+  assert.equal(thread.snapshot().error, 'Stopped');
+  assert.equal(thread.snapshot().chat.stream, 'a'.repeat(100) + '!');
+  assert.equal(thread.snapshot().chat.requests.length, 0);
+  t.mock.timers.tick(50);
+  assert.deepEqual(last, []);
+});
+
 test('a small table survives completion, preview refresh and transcript replacement', async () => {
   const { thread, reads, list } = setup();
   thread.choose(session('one'), false);

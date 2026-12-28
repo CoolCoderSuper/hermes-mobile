@@ -231,6 +231,7 @@ export function useHermes(connection: Connection | null, attempt: number, scope:
       drafts, status, busy, connectionError, sessions: sidebar.rows, cursor, listBusy, listError, sidebar, refresh: list.refresh,
     },
     conversation: {
+      subscribeProgress: thread.subscribeProgress,
       ...view, status, connectionError, client: gateway.current, connection, read: sidebar.read, setReading: sidebar.setReading, setVisibleThread, respond: thread.respond,
       onRoster: thread.onRoster, retryThread: () => thread.retryThread(), dismissError: () => thread.setError(''),
       composer: {

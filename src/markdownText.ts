@@ -16,6 +16,28 @@ export function parseBlocks(text: string) {
   catch { return [{ type: 'text', text, raw: text }] as Token[]; }
 }
 
+// Marked emits a code token as soon as the opening fence arrives. Wait for
+// a matching closing line so streaming doesn't lay out every partial diagram.
+export function isMermaid(code: Tokens.Code) {
+  if (!/^mermaid(?:\s|$)/i.test(code.lang ?? '')) return false;
+  const open = /^ {0,3}(`{3,}|~{3,})/.exec(code.raw)?.[1];
+  const close = /\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/.exec(code.raw)?.[1];
+  return !!open && !!close && close.startsWith(open);
+}
+
+export function tableColumns(table: Tokens.Table) {
+  // Share one layout across all rows. Short numeric columns leave the spare
+  // width for prose, while a wide table still scrolls at its natural width.
+  const compact = table.header.map((cell, i) => cell.text.length <= 12 && table.rows.length > 0 &&
+    table.rows.every(row => /^[\d.,%+−$ -]*$/.test(row[i].text)));
+  const allCompact = compact.every(Boolean);
+  return compact.map(numeric => ({
+    width: numeric ? 112 : 142,
+    flexGrow: numeric && !allCompact ? 0 : 1,
+    flexShrink: 0,
+  }));
+}
+
 function hasImage(tokens: Token[]): boolean {
   return tokens.some(t => t.type === 'image' || ('tokens' in t && t.tokens && hasImage(t.tokens)));
 }

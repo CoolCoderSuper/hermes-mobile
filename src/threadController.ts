@@ -25,6 +25,9 @@ export class ThreadController {
   private previews = new Map<string, Preview>();
   private listeners = new Set<() => void>();
   private state: ThreadState = { chat: null, preview: null, attaching: false, threadError: '', error: '' };
+  private published = this.state;
+  private progressListeners = new Set<() => void>();
+  private progressTimer?: ReturnType<typeof setTimeout>;
   private activity: Activity;
   private list: Pick<SessionList, 'changed'>;
 
@@ -33,14 +36,37 @@ export class ThreadController {
     this.list = list;
   }
 
-  snapshot = () => this.state;
+  snapshot = () => this.published;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   };
 
-  private update(patch: Partial<ThreadState>) {
+  // Only the live transcript needs intermediate text. Keep the external store
+  // snapshot stable even if React reads it during an unrelated render.
+  subscribeProgress = (base: Chat, show: (chat: Chat) => void) => {
+    const refresh = () => {
+      if (this.published.chat === base && this.chat && this.chat !== base) show(this.chat);
+    };
+    this.progressListeners.add(refresh);
+    refresh();
+    return () => { this.progressListeners.delete(refresh); };
+  };
+
+  private update(patch: Partial<ThreadState>, progress = false) {
     this.state = { ...this.state, ...patch };
+    if (progress) {
+      // Always advance the sequence immediately, including for buffered replay.
+      // Schedule once per window so a continuous stream can't starve the UI.
+      this.progressTimer ??= setTimeout(() => {
+        this.progressTimer = undefined;
+        for (const listener of this.progressListeners) listener();
+      }, 50);
+      return;
+    }
+    clearTimeout(this.progressTimer);
+    this.progressTimer = undefined;
+    this.published = this.state;
     for (const listener of this.listeners) listener();
   }
 
@@ -202,13 +228,12 @@ export class ThreadController {
       this.retryThread();
       return;
     }
-    const { chat: next, error } = applyChatEvent(current, event);
-    this.publish(next);
+    const { chat: next, error, progress } = applyChatEvent(current, event);
+    this.update({ chat: next, ...(error && { error }) }, progress);
     if (event.type === 'clarify.request' && next.requests.length > current.requests.length) {
       this.activity.watch(next);
       this.activity.request(next.storedId, next.requests[next.requests.length - 1]);
     }
-    if (error) this.setError(error);
     if (next.title !== current.title) {
       this.selected = { session_id: next.storedId, title: next.title, source: next.source };
       this.list.changed();
